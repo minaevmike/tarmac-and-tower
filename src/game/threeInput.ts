@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { AIRPORT } from './airport';
 import { GameEngine } from './engine';
 
 function clamp(n: number, min: number, max: number): number {
@@ -539,5 +538,3 @@ export class ThreeInputController {
     window.removeEventListener('blur', this.handleBlur);
   }
 }
-
-export { AIRPORT };

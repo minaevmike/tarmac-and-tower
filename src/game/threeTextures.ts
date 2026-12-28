@@ -28,7 +28,10 @@ function finalizeTexture(
   return tex;
 }
 
+let cachedGrassTex: THREE.CanvasTexture | null = null;
+
 export function createGrassTexture(): THREE.CanvasTexture {
+  if (cachedGrassTex) return cachedGrassTex;
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
@@ -65,10 +68,16 @@ export function createGrassTexture(): THREE.CanvasTexture {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,230,0.1)' : 'rgba(20,42,20,0.14)';
     ctx.fillRect(rand() * size, rand() * size, 2, 2);
   }
-  return finalizeTexture(c, 26, 26, true);
+  cachedGrassTex = finalizeTexture(c, 26, 26, true);
+  return cachedGrassTex;
 }
 
+const asphaltTexCache = new Map<string, THREE.CanvasTexture>();
+
 export function createAsphaltTexture(rx = 6, ry = 1): THREE.CanvasTexture {
+  const key = `${rx}_${ry}`;
+  const cached = asphaltTexCache.get(key);
+  if (cached) return cached;
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
@@ -88,10 +97,15 @@ export function createAsphaltTexture(rx = 6, ry = 1): THREE.CanvasTexture {
     ctx.arc(rand() * size, rand() * size, 12 + rand() * 24, 0, Math.PI * 2);
     ctx.fill();
   }
-  return finalizeTexture(c, rx, ry, true);
+  const tex = finalizeTexture(c, rx, ry, true);
+  asphaltTexCache.set(key, tex);
+  return tex;
 }
 
+let cachedConcreteTex: THREE.CanvasTexture | null = null;
+
 export function createConcreteApronTexture(): THREE.CanvasTexture {
+  if (cachedConcreteTex) return cachedConcreteTex;
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
@@ -125,7 +139,8 @@ export function createConcreteApronTexture(): THREE.CanvasTexture {
     ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.07)' : 'rgba(15,23,42,0.08)';
     ctx.fillRect(rand() * size, rand() * size, 2, 2);
   }
-  return finalizeTexture(c, 5, 2, true);
+  cachedConcreteTex = finalizeTexture(c, 5, 2, true);
+  return cachedConcreteTex;
 }
 
 const runwayTexCache = new Map<string, THREE.CanvasTexture>();
@@ -367,7 +382,10 @@ export function createTerminalSignTexture(title = 'INNSBRUCK · INN'): THREE.Can
   return tex;
 }
 
+let cachedWaterTex: THREE.CanvasTexture | null = null;
+
 export function createWaterTexture(): THREE.CanvasTexture {
+  if (cachedWaterTex) return cachedWaterTex;
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
@@ -389,7 +407,8 @@ export function createWaterTexture(): THREE.CanvasTexture {
     ctx.quadraticCurveTo(x + w * 0.5, y - 4, x + w, y);
     ctx.stroke();
   }
-  return finalizeTexture(c, 8, 1.5, true);
+  cachedWaterTex = finalizeTexture(c, 8, 1.5, true);
+  return cachedWaterTex;
 }
 
 export interface FuselageLiverySet {

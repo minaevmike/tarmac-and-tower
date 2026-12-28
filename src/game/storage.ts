@@ -7,7 +7,15 @@ export function loadSave(): SaveData | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SaveData;
-    if (!parsed || typeof parsed.cash !== 'number') return null;
+    if (
+      !parsed ||
+      typeof parsed.cash !== 'number' ||
+      !Number.isFinite(parsed.cash) ||
+      typeof parsed.xp !== 'number' ||
+      !Number.isFinite(parsed.xp)
+    ) {
+      return null;
+    }
     if (parsed.version !== 1 && parsed.version !== 2) return null;
     return parsed;
   } catch {

@@ -1,7 +1,15 @@
 // Cozy procedural Web Audio feedback (safe lazy init, muteable)
 class SoundEngine {
   private ctx: AudioContext | null = null;
+  private lastPlayed: Record<string, number> = {};
   public muted = false;
+
+  private canPlay(key: string, cooldownMs = 75): boolean {
+    const now = performance.now();
+    if (now - (this.lastPlayed[key] ?? 0) < cooldownMs) return false;
+    this.lastPlayed[key] = now;
+    return true;
+  }
 
   private ensure(): AudioContext | null {
     if (this.muted) return null;
@@ -22,6 +30,7 @@ class SoundEngine {
   }
 
   public playClick(): void {
+    if (!this.canPlay('click')) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -39,6 +48,7 @@ class SoundEngine {
   }
 
   public playAtcClear(): void {
+    if (!this.canPlay('atc')) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -58,6 +68,7 @@ class SoundEngine {
   }
 
   public playDispatch(): void {
+    if (!this.canPlay('dispatch')) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -75,6 +86,7 @@ class SoundEngine {
   }
 
   public playTakeoff(): void {
+    if (!this.canPlay('takeoff', 120)) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -98,6 +110,7 @@ class SoundEngine {
   }
 
   public playCash(): void {
+    if (!this.canPlay('cash')) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -116,6 +129,7 @@ class SoundEngine {
   }
 
   public playLevelUp(): void {
+    if (!this.canPlay('levelup', 120)) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -134,6 +148,7 @@ class SoundEngine {
   }
 
   public playWarn(): void {
+    if (!this.canPlay('warn', 110)) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const t = ctx.currentTime;

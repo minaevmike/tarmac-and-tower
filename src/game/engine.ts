@@ -346,6 +346,9 @@ export class GameEngine {
     this.towerAssistantUnlocked = Boolean(save.towerAssistantUnlocked);
     this.towerAssistantEnabled = Boolean(save.towerAssistantEnabled);
     this.timeMode = save.timeMode ?? 'auto';
+    if (typeof save.timeOfDay === 'number' && Number.isFinite(save.timeOfDay)) {
+      this.timeOfDay = ((save.timeOfDay % 1) + 1) % 1;
+    }
     this.weatherMode = save.weatherMode ?? 'auto';
     soundEngine.muted = Boolean(save.muted);
 
@@ -398,6 +401,7 @@ export class GameEngine {
       towerAssistantUnlocked: this.towerAssistantUnlocked,
       towerAssistantEnabled: this.towerAssistantEnabled,
       timeMode: this.timeMode,
+      timeOfDay: this.timeOfDay,
       weatherMode: this.weatherMode,
       muted: soundEngine.muted,
     };
@@ -572,8 +576,32 @@ export class GameEngine {
       approachTime: 0,
       waitingAlert: false,
       bank: 0,
-      holdPhase: -Math.PI * 0.65 - this.flights.filter((fl) => fl.state === 'APPROACHING').length * 1.85,
+      holdPhase: this.pickHoldPhase(),
     };
+  }
+
+  private pickHoldPhase(): number {
+    const phases = this.flights
+      .filter((fl) => fl.state === 'APPROACHING')
+      .map((fl) => ((fl.holdPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2))
+      .sort((a, b) => a - b);
+    if (phases.length === 0) return -Math.PI * 0.65;
+    let bestGap = -1;
+    let bestMid = phases[0] + Math.PI;
+    for (let i = 0; i < phases.length; i++) {
+      const a = phases[i];
+      const b = i === phases.length - 1 ? phases[0] + Math.PI * 2 : phases[i + 1];
+      const gap = b - a;
+      if (gap > bestGap) {
+        bestGap = gap;
+        bestMid = a + gap * 0.5;
+      }
+    }
+    return bestMid;
+  }
+
+  public isSnapshotDirty(): boolean {
+    return this.snapshotDirty;
   }
 
   public getEffectiveTimeOfDay(): number {
@@ -888,7 +916,17 @@ export class GameEngine {
           const holdCy = cfg.landingRwy.startY + 4.4;
           const holdRx = 7.6;
           const holdRy = 4.4;
-          const omega = 0.48;
+          let omega = 0.48;
+          const myPhase = ((f.holdPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+          for (const other of this.flights) {
+            if (other.id === f.id || other.state !== 'APPROACHING') continue;
+            const oPhase = ((other.holdPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+            const ahead = ((oPhase - myPhase) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+            if (ahead > 0 && ahead < 0.75) {
+              omega *= 0.72;
+              break;
+            }
+          }
           f.holdPhase += dt * omega;
 
           const tx = holdCx + Math.cos(f.holdPhase) * holdRx;
@@ -1075,13 +1113,6 @@ export class GameEngine {
         case 'HOLD_SHORT': {
           f.waitingAlert = true;
           this.updateDelayPenalty(f, dt);
-          if (f.runwayClearTakeoff && !this.isTakeoffRunwayOccupied().occupied) {
-            f.state = 'TAKEOFF';
-            f.waitingAlert = false;
-            f.waypoints = buildTakeoffPath(cfg);
-            f.speed = 2.0;
-            soundEngine.playTakeoff();
-          }
           break;
         }
 

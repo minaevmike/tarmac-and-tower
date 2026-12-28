@@ -343,6 +343,7 @@ export interface SaveData {
   towerAssistantUnlocked: boolean;
   towerAssistantEnabled: boolean;
   timeMode: TimeMode;
+  timeOfDay?: number;
   weatherMode?: WeatherMode;
   muted: boolean;
   // Legacy v1 fields (kept optional for clean migration)

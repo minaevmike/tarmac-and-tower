@@ -44,12 +44,16 @@ export const App: React.FC = () => {
     rendererRef.current = renderer;
     engine.emitSnapshot();
 
+    let viewW = 1;
+    let viewH = 1;
     const resize = () => {
       const rect = glCanvas.getBoundingClientRect();
+      viewW = Math.max(1, rect.width);
+      viewH = Math.max(1, rect.height);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      renderer.resize(rect.width, rect.height);
-      overlayCanvas.width = Math.max(1, Math.round(rect.width * dpr));
-      overlayCanvas.height = Math.max(1, Math.round(rect.height * dpr));
+      renderer.resize(viewW, viewH);
+      overlayCanvas.width = Math.max(1, Math.round(viewW * dpr));
+      overlayCanvas.height = Math.max(1, Math.round(viewH * dpr));
       overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
 
@@ -73,10 +77,10 @@ export const App: React.FC = () => {
         input.resetCamera();
       }
       input.update(realDt);
-      renderer.render(engine, overlayCtx, glCanvas.clientWidth, glCanvas.clientHeight);
+      renderer.render(engine, overlayCtx, viewW, viewH);
 
       uiTimer += realDt;
-      if (uiTimer >= 0.12) {
+      if (uiTimer >= 0.12 && (!engine.paused || engine.isSnapshotDirty())) {
         uiTimer = 0;
         engine.emitSnapshot();
       }
@@ -211,11 +215,14 @@ export const App: React.FC = () => {
 
           {snap && snap.flightsCompleted === 0 && snap.flights.length > 0 && !shopOpen && (() => {
             const first = snap.flights[0];
+            const openStands = snap.stands.filter((s) => s.unlocked);
+            const s1 = openStands[0]?.id ?? 'a stand';
+            const s2 = openStands[1]?.id;
             let hint: React.ReactNode = null;
             if (first.state === 'APPROACHING') {
-              hint = <>Tap <strong>{first.flightNumber}</strong> · Clear to Land · Assign <strong>A1</strong> · Drag/Rotate 3D</>;
+              hint = <>Tap <strong>{first.flightNumber}</strong> · Clear to Land · Assign <strong>{s1}</strong> · Drag/Rotate 3D</>;
             } else if (first.state === 'WAIT_STAND') {
-              hint = <>Assign <strong>{first.flightNumber}</strong> to Stand <strong>A1</strong> or <strong>A2</strong></>;
+              hint = <>Assign <strong>{first.flightNumber}</strong> to Stand <strong>{s1}</strong>{s2 ? <> or <strong>{s2}</strong></> : null}</>;
             } else if (first.state === 'SERVICING' && first.services.some((s) => s.status === 'ready')) {
               hint = <>Tap <strong>Dispatch Ready</strong> on <strong>{first.flightNumber}</strong></>;
             } else if (first.state === 'HOLD_SHORT') {

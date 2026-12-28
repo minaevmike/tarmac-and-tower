@@ -437,6 +437,52 @@ export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
 
 export const AIRPORT_ORDER: AirportId[] = ['INN', 'SMV', 'ZRH', 'AMS', 'JFK', 'DXB'];
 
+export interface TreeProp {
+  x: number;
+  y: number;
+  scale: number;
+  shade: number;
+}
+
+// Hand-placed perimeter trees shared across hub biomes
+export const ALPINE_TREES: TreeProp[] = [
+  { x: 1.5, y: 3.5, scale: 1.05, shade: 0 },
+  { x: 2.8, y: 4.8, scale: 0.9, shade: 1 },
+  { x: 1.2, y: 7.2, scale: 1.15, shade: 2 },
+  { x: 2.0, y: 10.6, scale: 0.95, shade: 0 },
+  { x: 1.4, y: 13.8, scale: 1.1, shade: 1 },
+  { x: 2.4, y: 16.2, scale: 0.85, shade: 2 },
+  { x: 1.0, y: 23.6, scale: 1.2, shade: 0 },
+  { x: 3.2, y: 24.4, scale: 0.95, shade: 1 },
+  { x: 6.5, y: 24.0, scale: 1.05, shade: 2 },
+  { x: 9.8, y: 24.6, scale: 0.9, shade: 0 },
+  { x: 14.2, y: 24.2, scale: 1.12, shade: 1 },
+  { x: 18.5, y: 24.7, scale: 0.92, shade: 2 },
+  { x: 23.0, y: 24.1, scale: 1.18, shade: 0 },
+  { x: 27.6, y: 24.5, scale: 0.96, shade: 1 },
+  { x: 32.0, y: 24.0, scale: 1.1, shade: 2 },
+  { x: 36.4, y: 24.4, scale: 1.02, shade: 0 },
+  { x: 40.2, y: 23.8, scale: 1.2, shade: 1 },
+  { x: 40.5, y: 17.0, scale: 1.0, shade: 0 },
+  { x: 41.2, y: 14.0, scale: 1.15, shade: 2 },
+  { x: 40.0, y: 10.6, scale: 0.92, shade: 1 },
+  { x: 39.2, y: 7.4, scale: 1.08, shade: 0 },
+  { x: 38.6, y: 4.4, scale: 1.18, shade: 2 },
+  { x: 34.0, y: 3.2, scale: 0.95, shade: 1 },
+  { x: 29.0, y: 2.8, scale: 1.1, shade: 0 },
+  { x: 24.5, y: 2.6, scale: 0.9, shade: 2 },
+  { x: 19.2, y: 2.9, scale: 1.15, shade: 1 },
+  { x: 13.8, y: 2.7, scale: 0.98, shade: 0 },
+  { x: 8.8, y: 2.8, scale: 1.08, shade: 2 },
+  { x: 4.6, y: 3.1, scale: 0.92, shade: 1 },
+  // Distant foothills cluster
+  { x: 11.5, y: 1.2, scale: 1.25, shade: 2 },
+  { x: 16.5, y: 1.0, scale: 1.18, shade: 0 },
+  { x: 22.0, y: 1.1, scale: 1.3, shade: 1 },
+  { x: 27.2, y: 1.2, scale: 1.15, shade: 2 },
+  { x: 32.5, y: 1.4, scale: 1.22, shade: 0 },
+];
+
 export function chooseRunwayExitX(cfg: AirportConfig, size: AircraftSize, standWx?: number): number {
   if (size !== 'XS' && size !== 'S') return cfg.exitE2X;
   if (standWx !== undefined && standWx >= 24.5) return cfg.exitE2X;

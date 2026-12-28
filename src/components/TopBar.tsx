@@ -39,9 +39,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   const xpPct = Math.min(100, Math.max(0, ((snap.xp - snap.xpForCurrentLevel) / xpRange) * 100));
 
   const timeIcon =
-    snap.timeOfDay >= 0.7 || snap.timeMode === 'night' ? (
+    snap.timeMode === 'night' || (snap.timeMode === 'auto' && snap.timeOfDay >= 0.69 && snap.timeOfDay < 0.92) ? (
       <Moon size={14} />
-    ) : snap.timeOfDay >= 0.45 || snap.timeMode === 'sunset' ? (
+    ) : snap.timeMode === 'sunset' || (snap.timeMode === 'auto' && (snap.timeOfDay >= 0.48 || snap.timeOfDay < 0.07)) ? (
       <Sunset size={14} />
     ) : (
       <Sun size={14} />

@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { ALPINE_TREES } from './airport';
-import { getFuelFarmX } from './airports';
+import { ALPINE_TREES, getFuelFarmX } from './airports';
 import { AIRLINE_MAP, canFitStand } from './data';
 import { GameEngine } from './engine';
 import {
@@ -8,6 +7,7 @@ import {
   type VehicleRig,
   createAircraftModel,
   createVehicleModel,
+  disposeObject3D,
   updateAircraftModel,
   updateVehicleModel,
 } from './threeModels';
@@ -146,6 +146,13 @@ const _weatherSandSky = new THREE.Color('#d4a66a');
 const _precipSnowColor = new THREE.Color('#ffffff');
 const _precipRainColor = new THREE.Color('#bae6fd');
 const _precipSandColor = new THREE.Color('#f5c97a');
+const _padSelColor = new THREE.Color('#38bdf8');
+const _borderSelColor = new THREE.Color('#7dd3fc');
+const _padAssignColor = new THREE.Color('#10b981');
+const _borderAssignColor = new THREE.Color('#34d399');
+const _borderLockedColor = new THREE.Color('#94a3b8');
+const _borderUnlockedColor = new THREE.Color('#dc2626');
+const _padLockedColor = new THREE.Color('#0f172a');
 
 function sampleAtmosphere(
   rawT: number,
@@ -238,7 +245,7 @@ export class ThreeSceneRenderer {
   private skylineWindowMats: THREE.MeshStandardMaterial[] = [];
   private windmillBlades: THREE.Object3D[] = [];
   private approachLights: THREE.MeshBasicMaterial[] = [];
-  private taxiLightsGroup: THREE.Group | null = null;
+  private taxiLightsMesh: THREE.InstancedMesh | null = null;
   private taxiLightMat: THREE.MeshBasicMaterial | null = null;
   private cloudMat: THREE.MeshStandardMaterial | null = null;
   private clouds: Array<{ mesh: THREE.Group; speed: number; baseX: number }> = [];
@@ -318,6 +325,10 @@ export class ThreeSceneRenderer {
   private vehicleRigs = new Map<string, VehicleRig>();
   private smokeMeshes: THREE.Mesh[] = [];
   private smokeGeo = new THREE.SphereGeometry(1, 8, 8);
+  private aliveFlights = new Set<string>();
+  private aliveVehicles = new Set<string>();
+  private overlayTmp = new THREE.Vector3();
+  private textWidthCache = new Map<string, number>();
 
   // Weather atmosphere, precipitation, runway snow & snowplows
   private wCloudy = 0;
@@ -465,13 +476,16 @@ export class ThreeSceneRenderer {
   }
 
   public rebuildAirport(engine: GameEngine): void {
-    // Clear previous airport meshes cleanly
+    // Dispose and clear previous airport meshes cleanly to prevent GPU memory leaks
     while (this.airportGroup.children.length > 0) {
-      this.airportGroup.remove(this.airportGroup.children[0]);
+      const child = this.airportGroup.children[0];
+      disposeObject3D(child);
+      this.airportGroup.remove(child);
     }
     this.standVisuals.clear();
     this.aircraftRigs.clear();
     this.vehicleRigs.clear();
+    this.textWidthCache.clear();
     this.smokeMeshes = [];
     this.glassMats = [];
     this.skylineWindowMats = [];
@@ -479,6 +493,7 @@ export class ThreeSceneRenderer {
     this.approachLights = [];
     this.clouds = [];
     this.cloudMat = null;
+    this.taxiLightsMesh = null;
     this.taxiLightMat = null;
     this.facilityGroups = {
       baggageHall: null,
@@ -869,63 +884,109 @@ export class ThreeSceneRenderer {
 
   private buildBiomeProps(biome: BiomeType, cfg: AirportConfig): void {
     const maxRwyZ = Math.max(cfg.landingRwy.endY, cfg.takeoffRwy.endY) + 2.8;
+    const validTrees = ALPINE_TREES.filter(
+      (t) =>
+        !(t.y > 16 && t.y < maxRwyZ) &&
+        !(t.y >= -0.9 && t.y <= 3.7 && t.x >= 2 && t.x <= 39)
+    );
+    const dummy = new THREE.Object3D();
 
     if (biome === 'desert_skyline') {
-      // Palm trees around oasis & perimeter
-      const trunkMat = new THREE.MeshStandardMaterial({ color: '#78563c', roughness: 0.9 });
-      const leafMat = new THREE.MeshStandardMaterial({ color: '#3b8c4e', roughness: 0.78 });
-      for (const t of ALPINE_TREES) {
-        if (t.y > 16 && t.y < maxRwyZ) continue;
-        // Keep Express Rail track, Station canopy, Parking Garage & Landside Road 100% clear of trees
-        if (t.y >= -0.9 && t.y <= 3.7 && t.x >= 2 && t.x <= 39) continue;
-        const pg = new THREE.Group();
-        pg.position.set(t.x, 0, t.y > 22 ? Math.max(t.y, maxRwyZ) : t.y);
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 1.5, 6), trunkMat);
-        trunk.position.y = 0.75;
-        trunk.castShadow = true;
-        pg.add(trunk);
-        for (let b = 0; b < 5; b++) {
-          const frond = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.95, 4), leafMat);
-          frond.position.y = 1.55;
-          frond.rotation.z = 1.05;
-          frond.rotation.y = (b * Math.PI * 2) / 5;
-          pg.add(frond);
-        }
-        this.airportGroup.add(pg);
+      // Batched InstancedMesh palm trees around oasis & perimeter (2 draw calls total!)
+      if (validTrees.length > 0) {
+        const trunkMat = new THREE.MeshStandardMaterial({ color: '#78563c', roughness: 0.9 });
+        const leafMat = new THREE.MeshStandardMaterial({ color: '#3b8c4e', roughness: 0.78 });
+        const trunks = new THREE.InstancedMesh(
+          new THREE.CylinderGeometry(0.07, 0.11, 1.5, 6),
+          trunkMat,
+          validTrees.length
+        );
+        trunks.castShadow = true;
+        const fronds = new THREE.InstancedMesh(
+          new THREE.ConeGeometry(0.24, 0.95, 4),
+          leafMat,
+          validTrees.length * 5
+        );
+        let fi = 0;
+        validTrees.forEach((t, ti) => {
+          const tz = t.y > 22 ? Math.max(t.y, maxRwyZ) : t.y;
+          dummy.position.set(t.x, 0.75, tz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          trunks.setMatrixAt(ti, dummy.matrix);
+          for (let b = 0; b < 5; b++) {
+            dummy.position.set(t.x, 1.55, tz);
+            dummy.rotation.set(0, (b * Math.PI * 2) / 5, 1.05);
+            dummy.scale.set(1, 1, 1);
+            dummy.updateMatrix();
+            fronds.setMatrixAt(fi++, dummy.matrix);
+          }
+        });
+        trunks.instanceMatrix.needsUpdate = true;
+        fronds.instanceMatrix.needsUpdate = true;
+        this.airportGroup.add(trunks, fronds);
       }
       return;
     }
 
-    // Standard spruce trees (snow-dusted in St. Moritz!)
-    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.9 });
-    const greens =
-      biome === 'swiss_snow'
-        ? ['#2d4e42', '#35594c', '#e8eff7']
-        : ['#234d34', '#2d6140', '#38754b'];
-    const greenMats = greens.map(
-      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true })
-    );
+    // Batched InstancedMesh spruce trees (snow-dusted in St. Moritz!) — 4 draw calls total!
+    if (validTrees.length > 0) {
+      const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.9 });
+      const greenHexes =
+        biome === 'swiss_snow'
+          ? ['#2d4e42', '#35594c', '#e8eff7']
+          : ['#234d34', '#2d6140', '#38754b'];
+      const shadeColors = greenHexes.map((c) => new THREE.Color(c));
+      const coneMat = new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.85,
+        flatShading: true,
+      });
 
-    for (const t of ALPINE_TREES) {
-      if (t.y > 16 && t.y < maxRwyZ) continue;
-      // Keep Express Rail track, Station canopy, Parking Garage & Landside Road 100% clear of trees
-      if (t.y >= -0.9 && t.y <= 3.7 && t.x >= 2 && t.x <= 39) continue;
-      const tg = new THREE.Group();
-      tg.position.set(t.x, 0, t.y > 22 ? Math.max(t.y, maxRwyZ) : t.y);
-      const s = t.scale;
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * s, 0.11 * s, 0.55 * s, 6), trunkMat);
-      trunk.position.y = 0.275 * s;
-      trunk.castShadow = true;
-      tg.add(trunk);
-      const mat = greenMats[t.shade % greenMats.length];
-      for (let i = 0; i < 3; i++) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry((0.62 - i * 0.14) * s, (0.9 - i * 0.12) * s, 7), mat);
-        cone.position.y = (0.72 + i * 0.44) * s;
-        cone.castShadow = true;
-        cone.receiveShadow = true;
-        tg.add(cone);
+      const trunks = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.08, 0.11, 0.55, 6),
+        trunkMat,
+        validTrees.length
+      );
+      trunks.castShadow = true;
+      const tiers = [0, 1, 2].map((i) => {
+        const im = new THREE.InstancedMesh(
+          new THREE.ConeGeometry(0.62 - i * 0.14, 0.9 - i * 0.12, 7),
+          coneMat,
+          validTrees.length
+        );
+        im.castShadow = true;
+        im.receiveShadow = true;
+        return im;
+      });
+
+      validTrees.forEach((t, ti) => {
+        const tz = t.y > 22 ? Math.max(t.y, maxRwyZ) : t.y;
+        const s = t.scale;
+        dummy.position.set(t.x, 0.275 * s, tz);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(ti, dummy.matrix);
+
+        const col = shadeColors[t.shade % shadeColors.length];
+        for (let i = 0; i < 3; i++) {
+          dummy.position.set(t.x, (0.72 + i * 0.44) * s, tz);
+          dummy.scale.set(s, s, s);
+          dummy.updateMatrix();
+          tiers[i].setMatrixAt(ti, dummy.matrix);
+          tiers[i].setColorAt(ti, col);
+        }
+      });
+
+      trunks.instanceMatrix.needsUpdate = true;
+      this.airportGroup.add(trunks);
+      for (const im of tiers) {
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        this.airportGroup.add(im);
       }
-      this.airportGroup.add(tg);
     }
 
     // Cozy Swiss Wooden Chalets in St. Moritz!
@@ -2187,12 +2248,21 @@ export class ThreeSceneRenderer {
     ballast.receiveShadow = true;
     ptGroup.add(ballast);
 
-    const sleeperGeo = new THREE.BoxGeometry(0.16, 0.05, 0.72);
-    for (let sx = -13.5; sx <= 53.5; sx += 0.95) {
-      const sl = new THREE.Mesh(sleeperGeo, sleeperMat);
-      sl.position.set(sx, 0.09, 0.25);
-      ptGroup.add(sl);
-    }
+    const sleeperPositions: number[] = [];
+    for (let sx = -13.5; sx <= 53.5; sx += 0.95) sleeperPositions.push(sx);
+    const sleepers = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.16, 0.05, 0.72),
+      sleeperMat,
+      sleeperPositions.length
+    );
+    const slDummy = new THREE.Object3D();
+    sleeperPositions.forEach((sx, i) => {
+      slDummy.position.set(sx, 0.09, 0.25);
+      slDummy.updateMatrix();
+      sleepers.setMatrixAt(i, slDummy.matrix);
+    });
+    sleepers.instanceMatrix.needsUpdate = true;
+    ptGroup.add(sleepers);
     for (const rz of [0.02, 0.48]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(68, 0.06, 0.06), steelMat);
       rail.position.set(20, 0.13, rz);
@@ -2711,6 +2781,7 @@ export class ThreeSceneRenderer {
     const edgeMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
     const bulbGeo = new THREE.SphereGeometry(0.065, 6, 6);
     const rwys = cfg.runwayConfig === 'single' ? [cfg.landingRwy] : [cfg.landingRwy, cfg.takeoffRwy];
+    const edgeCoords: Array<[number, number]> = [];
     for (const r of rwys) {
       const dx = r.endX - r.startX;
       const dz = r.endY - r.startY;
@@ -2719,15 +2790,23 @@ export class ThreeSceneRenderer {
       const uz = dz / len;
       for (let d = 1; d < len - 1; d += 3.0) {
         for (const side of [-1, 1]) {
-          const b = new THREE.Mesh(bulbGeo, edgeMat);
-          b.position.set(
+          edgeCoords.push([
             r.startX + ux * d - uz * side * (r.halfWidth + 0.16),
-            0.08,
-            r.startY + uz * d + ux * side * (r.halfWidth + 0.16)
-          );
-          this.airportGroup.add(b);
+            r.startY + uz * d + ux * side * (r.halfWidth + 0.16),
+          ]);
         }
       }
+    }
+    const dummy = new THREE.Object3D();
+    if (edgeCoords.length > 0) {
+      const edgeBulbs = new THREE.InstancedMesh(bulbGeo, edgeMat, edgeCoords.length);
+      edgeCoords.forEach(([ex, ez], i) => {
+        dummy.position.set(ex, 0.08, ez);
+        dummy.updateMatrix();
+        edgeBulbs.setMatrixAt(i, dummy.matrix);
+      });
+      edgeBulbs.instanceMatrix.needsUpdate = true;
+      this.airportGroup.add(edgeBulbs);
     }
 
     for (let i = 0; i < 4; i++) {
@@ -2738,17 +2817,30 @@ export class ThreeSceneRenderer {
       this.approachLights.push(mat);
     }
 
-    this.taxiLightsGroup = new THREE.Group();
-    const blueMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0 });
-    this.taxiLightMat = blueMat;
+    const taxiCoords: Array<[number, number]> = [];
     for (let x = 6.5; x <= 33; x += 3.2) {
       for (const tz of [cfg.taxiAlphaY - 0.9, cfg.taxiAlphaY + 0.9]) {
-        const b = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), blueMat);
-        b.position.set(x, 0.08, tz);
-        this.taxiLightsGroup.add(b);
+        taxiCoords.push([x, tz]);
       }
     }
-    this.airportGroup.add(this.taxiLightsGroup);
+    const blueMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0 });
+    this.taxiLightMat = blueMat;
+    if (taxiCoords.length > 0) {
+      const taxiBulbs = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(0.055, 6, 6),
+        blueMat,
+        taxiCoords.length
+      );
+      taxiCoords.forEach(([tx, tz], i) => {
+        dummy.position.set(tx, 0.08, tz);
+        dummy.updateMatrix();
+        taxiBulbs.setMatrixAt(i, dummy.matrix);
+      });
+      taxiBulbs.instanceMatrix.needsUpdate = true;
+      taxiBulbs.visible = false;
+      this.taxiLightsMesh = taxiBulbs;
+      this.airportGroup.add(taxiBulbs);
+    }
   }
 
   private createSnowplowMesh(): { group: THREE.Group; beacon: THREE.Mesh } {
@@ -2844,6 +2936,7 @@ export class ThreeSceneRenderer {
       ctx.fillRect(0, 0, 32, 32);
     }
     const tex = new THREE.CanvasTexture(c);
+    tex.userData.ownedByMaterial = true;
     const count = 480;
     const pos = new Float32Array(count * 3);
     const seeds = new Float32Array(count * 2);
@@ -3016,10 +3109,10 @@ export class ThreeSceneRenderer {
     }
     for (const pl of this.apronGlowLights) pl.intensity = glow * 2.2;
 
-    if (this.taxiLightMat && this.taxiLightsGroup) {
+    if (this.taxiLightMat && this.taxiLightsMesh) {
       const taxiGlow = clamp((night * 1.35 + dusk * 0.65 - 0.12) / 0.55, 0, 1);
       this.taxiLightMat.opacity = taxiGlow;
-      this.taxiLightsGroup.visible = taxiGlow > 0.01;
+      this.taxiLightsMesh.visible = taxiGlow > 0.01;
     }
 
     if (this.cloudMat) {
@@ -3118,7 +3211,9 @@ export class ThreeSceneRenderer {
       (tr.beacon.material as THREE.MeshBasicMaterial).color.set(flashOn ? '#fde047' : '#d97706');
     }
     if (this.waterTex) this.waterTex.offset.x = (engine.simTime * 0.05) % 1;
-    for (const b of this.windmillBlades) b.rotation.z -= 0.025;
+    for (let i = 0; i < this.windmillBlades.length; i++) {
+      this.windmillBlades[i].rotation.z = -engine.simTime * 1.5 + i * 1.1;
+    }
 
     for (const c of this.clouds) {
       c.mesh.position.x = -25 + ((c.baseX + 25 + engine.simTime * c.speed) % 90);
@@ -3305,33 +3400,33 @@ export class ThreeSceneRenderer {
       );
       const isSelectedStand = s.id === engine.selectedStandId;
       if (isSelectedStand) {
-        sv.padMat.color.set('#38bdf8');
+        sv.padMat.color.copy(_padSelColor);
         sv.padMat.opacity = 0.28 + 0.1 * Math.sin(engine.simTime * 5);
-        sv.borderMat.color.set('#7dd3fc');
+        sv.borderMat.color.copy(_borderSelColor);
       } else if (canAssign) {
-        sv.padMat.color.set('#10b981');
+        sv.padMat.color.copy(_padAssignColor);
         sv.padMat.opacity = 0.24 + 0.15 * Math.sin(engine.simTime * 5);
-        sv.borderMat.color.set('#34d399');
+        sv.borderMat.color.copy(_borderAssignColor);
       } else if (s.reservedBy) {
-        sv.padMat.color.set('#38bdf8');
+        sv.padMat.color.copy(_padSelColor);
         sv.padMat.opacity = 0.2;
-        sv.borderMat.color.set('#38bdf8');
+        sv.borderMat.color.copy(_padSelColor);
       } else if (s.unlocked) {
         sv.padMat.opacity = 0.02;
-        sv.borderMat.color.set('#dc2626');
+        sv.borderMat.color.copy(_borderUnlockedColor);
       } else {
-        sv.padMat.color.set('#0f172a');
+        sv.padMat.color.copy(_padLockedColor);
         sv.padMat.opacity = 0.18;
-        sv.borderMat.color.set('#94a3b8');
+        sv.borderMat.color.copy(_borderLockedColor);
       }
       sv.jetbridgeGroup.visible = s.unlocked && s.airBridgeInstalled;
       sv.supDot.visible = s.unlocked && s.supervisorUnlocked && s.supervisorEnabled;
     }
 
-    // Sync aircraft
-    const aliveFlights = new Set<string>();
+    // Sync aircraft (reuse pre-allocated Set & dispose departed rigs!)
+    this.aliveFlights.clear();
     for (const f of engine.flights) {
-      aliveFlights.add(f.id);
+      this.aliveFlights.add(f.id);
       let rig = this.aircraftRigs.get(f.id);
       if (!rig) {
         rig = createAircraftModel(f);
@@ -3341,16 +3436,17 @@ export class ThreeSceneRenderer {
       updateAircraftModel(rig, f, engine.simTime, f.id === engine.selectedFlightId, night);
     }
     for (const [id, rig] of this.aircraftRigs.entries()) {
-      if (!aliveFlights.has(id)) {
+      if (!this.aliveFlights.has(id)) {
+        disposeObject3D(rig.group);
         this.airportGroup.remove(rig.group);
         this.aircraftRigs.delete(id);
       }
     }
 
-    // Sync vehicles
-    const aliveVehicles = new Set<string>();
+    // Sync vehicles (reuse pre-allocated Set & dispose removed rigs!)
+    this.aliveVehicles.clear();
     for (const v of engine.vehicles) {
-      aliveVehicles.add(v.id);
+      this.aliveVehicles.add(v.id);
       let rig = this.vehicleRigs.get(v.id);
       if (!rig) {
         rig = createVehicleModel(v);
@@ -3360,7 +3456,8 @@ export class ThreeSceneRenderer {
       updateVehicleModel(rig, v, engine.simTime, night);
     }
     for (const [id, rig] of this.vehicleRigs.entries()) {
-      if (!aliveVehicles.has(id)) {
+      if (!this.aliveVehicles.has(id)) {
+        disposeObject3D(rig.group);
         this.airportGroup.remove(rig.group);
         this.vehicleRigs.delete(id);
       }
@@ -3399,7 +3496,15 @@ export class ThreeSceneRenderer {
     engine: GameEngine
   ): void {
     ctx.clearRect(0, 0, viewW, viewH);
-    const tmp = new THREE.Vector3();
+    const tmp = this.overlayTmp;
+
+    const cachedTextW = (key: string, txt: string): number => {
+      const hit = this.textWidthCache.get(key);
+      if (hit !== undefined) return hit;
+      const w = ctx.measureText(txt).width;
+      this.textWidthCache.set(key, w);
+      return w;
+    };
 
     const toScreen = (wx: number, wy: number, wz: number) => {
       tmp.set(wx, wy, wz).project(this.camera);
@@ -3426,7 +3531,7 @@ export class ThreeSceneRenderer {
       } else {
         const txt = `${s.id} · €${(s.cost / 1000).toFixed(s.cost % 1000 === 0 ? 0 : 1)}k`;
         ctx.font = '700 9.5px system-ui, sans-serif';
-        const tw = ctx.measureText(txt).width + 12;
+        const tw = cachedTextW(`st_${s.id}`, txt) + 12;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
         ctx.strokeStyle = 'rgba(203, 213, 225, 0.35)';
         ctx.lineWidth = 1;
@@ -3663,6 +3768,8 @@ export class ThreeSceneRenderer {
   }
 
   public dispose(): void {
+    disposeObject3D(this.airportGroup);
+    this.smokeGeo.dispose();
     if (this.envRT) {
       this.envRT.dispose();
       this.envRT = null;

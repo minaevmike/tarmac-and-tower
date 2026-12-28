@@ -424,6 +424,64 @@ function makeWheelBogie(
   return g;
 }
 
+function markShared<T extends THREE.Material>(mat: T): T {
+  mat.userData.shared = true;
+  return mat;
+}
+
+const SHARED_SILVER_MAT = markShared(
+  new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.16, metalness: 0.88 })
+);
+const SHARED_TITANIUM_MAT = markShared(
+  new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.28, metalness: 0.8 })
+);
+const SHARED_THROAT_MAT = markShared(
+  new THREE.MeshStandardMaterial({ color: '#090d16', roughness: 0.55, metalness: 0.4 })
+);
+const SHARED_FAN_FACE_MAT = markShared(
+  new THREE.MeshStandardMaterial({ map: getTurbofanFaceTexture(), roughness: 0.34, metalness: 0.72 })
+);
+const SHARED_WHEEL_MAT = markShared(
+  new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.88 })
+);
+const SHARED_STRUT_MAT = markShared(
+  new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.78, roughness: 0.22 })
+);
+const SHARED_NAV_RED_MAT = markShared(new THREE.MeshBasicMaterial({ color: '#ef4444' }));
+const SHARED_NAV_GREEN_MAT = markShared(new THREE.MeshBasicMaterial({ color: '#22c55e' }));
+const SHARED_WHITE_LIGHT_MAT = markShared(new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+const SHARED_RED_BEACON_MAT = markShared(new THREE.MeshBasicMaterial({ color: '#ef4444' }));
+const SHARED_VEH_WHEEL_MAT = markShared(
+  new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 })
+);
+const SHARED_VEH_AMBER_MAT = markShared(new THREE.MeshBasicMaterial({ color: '#fbbf24' }));
+
+/**
+ * Recursively disposes non-shared geometries, materials, and owned textures under a 3D subtree.
+ * Never disposes materials/geometries flagged with `userData.shared = true` or cached CanvasTextures.
+ */
+export function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+      if (obj.geometry && !obj.geometry.userData?.shared) {
+        obj.geometry.dispose();
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m || m.userData?.shared) continue;
+        const anyMat = m as unknown as Record<string, unknown>;
+        for (const key of ['map', 'emissiveMap', 'alphaMap', 'roughnessMap', 'metalnessMap', 'normalMap']) {
+          const tex = anyMat[key];
+          if (tex instanceof THREE.Texture && tex.userData?.ownedByMaterial) {
+            tex.dispose();
+          }
+        }
+        m.dispose();
+      }
+    }
+  });
+}
+
 export function createAircraftModel(f: Flight): AircraftRig {
   const spec = AIRCRAFT_SPECS[f.aircraftId];
   const airline = AIRLINE_MAP[f.airlineIata];
@@ -518,21 +576,9 @@ export function createAircraftModel(f: Flight): AircraftRig {
     roughness: 0.3,
     metalness: 0.18,
   });
-  const silverMat = new THREE.MeshStandardMaterial({
-    color: '#e2e8f0',
-    roughness: 0.16,
-    metalness: 0.88,
-  });
-  const titaniumMat = new THREE.MeshStandardMaterial({
-    color: '#475569',
-    roughness: 0.28,
-    metalness: 0.8,
-  });
-  const throatMat = new THREE.MeshStandardMaterial({
-    color: '#090d16',
-    roughness: 0.55,
-    metalness: 0.4,
-  });
+  const silverMat = SHARED_SILVER_MAT;
+  const titaniumMat = SHARED_TITANIUM_MAT;
+  const throatMat = SHARED_THROAT_MAT;
 
   // Seamless sculpted fuselage BufferGeometry (includes nose radome, upswept tailcone & 747 hump!)
   const fusGeo = buildFuselageGeometry(spec, len, bodyR);
@@ -677,7 +723,7 @@ export function createAircraftModel(f: Flight): AircraftRig {
     // Crisp scaled-down flush wingtip Navigation Light (red port = -Z, green starboard = +Z)
     const nav = new THREE.Mesh(
       new THREE.SphereGeometry(0.02, 8, 8),
-      new THREE.MeshBasicMaterial({ color: side === -1 ? '#ef4444' : '#22c55e' })
+      side === -1 ? SHARED_NAV_RED_MAT : SHARED_NAV_GREEN_MAT
     );
     nav.position.set(isRakedTip ? tipF - 0.26 : tipF - 0.01, 0.006, side * (isRakedTip ? halfSpan * 1.09 : halfSpan * 0.995));
     wingPivot.add(nav);
@@ -686,11 +732,7 @@ export function createAircraftModel(f: Flight): AircraftRig {
   // Engines: Forward-Slung Hollow Metallic Turbofans (with spinning blades!) or 6-Blade Turboprops
   const props: THREE.Group[] = [];
   const fans: THREE.Mesh[] = [];
-  const fanFaceMat = new THREE.MeshStandardMaterial({
-    map: getTurbofanFaceTexture(),
-    roughness: 0.34,
-    metalness: 0.72,
-  });
+  const fanFaceMat = SHARED_FAN_FACE_MAT;
   const engColor =
     airline.iata === 'OS' || airline.iata === 'EK'
       ? '#d91f26'
@@ -956,8 +998,8 @@ export function createAircraftModel(f: Flight): AircraftRig {
 
   // Detailed Retractable Multi-Wheel 3D Landing Gear
   const gearGroup = new THREE.Group();
-  const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.88 });
-  const strutMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.78, roughness: 0.22 });
+  const wheelMat = SHARED_WHEEL_MAT;
+  const strutMat = SHARED_STRUT_MAT;
   const wheelR = spec.isWidebody ? 0.072 : 0.054;
   const wheelW = spec.isWidebody ? 0.036 : 0.026;
   const gearBottomY = wheelR;
@@ -1003,7 +1045,7 @@ export function createAircraftModel(f: Flight): AircraftRig {
   // Realistic scaled-down lighting & roof antennas/satcom dome
   const strobeMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.024, 8, 8),
-    new THREE.MeshBasicMaterial({ color: '#ffffff' })
+    SHARED_WHITE_LIGHT_MAT
   );
   strobeMesh.position.set(-halfLen - bodyR * 0.44, fusY + bodyR * 0.34, 0);
   bodyGroup.add(strobeMesh);
@@ -1011,7 +1053,7 @@ export function createAircraftModel(f: Flight): AircraftRig {
   const topCrown = spec.isDoubleDeck ? bodyR * 1.22 : bodyR;
   const beaconMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.022, 8, 8),
-    new THREE.MeshBasicMaterial({ color: '#ef4444' })
+    SHARED_RED_BEACON_MAT
   );
   beaconMesh.position.set(0.06, fusY + topCrown + 0.018, 0);
   bodyGroup.add(beaconMesh);
@@ -1037,7 +1079,7 @@ export function createAircraftModel(f: Flight): AircraftRig {
   for (const lz of [-bodyR * 0.88, bodyR * 0.88]) {
     const lens = new THREE.Mesh(
       new THREE.SphereGeometry(0.018, 8, 8),
-      new THREE.MeshBasicMaterial({ color: '#ffffff' })
+      SHARED_WHITE_LIGHT_MAT
     );
     lens.position.set(rootF * 0.90, wingY + 0.005, lz);
     bodyGroup.add(lens);
@@ -1154,7 +1196,7 @@ export function createVehicleModel(v: Vehicle): VehicleRig {
   ao.position.set(v.type === 'baggage' ? -0.45 : 0, 0.032, 0);
   group.add(ao);
 
-  const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
+  const wheelMat = SHARED_VEH_WHEEL_MAT;
   const addWheels = (positions: Array<[number, number]>, r = 0.075) => {
     for (const [wx, wz] of positions) {
       const w = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.05, 8), wheelMat);
@@ -1341,7 +1383,7 @@ export function createVehicleModel(v: Vehicle): VehicleRig {
   // Amber blinking beacon
   const beaconMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.045, 8, 8),
-    new THREE.MeshBasicMaterial({ color: '#fbbf24' })
+    SHARED_VEH_AMBER_MAT
   );
   beaconMesh.position.set(0, v.type === 'bus' ? 0.47 : v.type === 'catering' ? 0.56 : 0.36, 0);
   beaconMesh.visible = false;
