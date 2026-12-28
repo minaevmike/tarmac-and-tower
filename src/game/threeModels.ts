@@ -874,13 +874,16 @@ export function updateAircraftModel(
   rig.strobeMesh.visible = Math.sin(simTime * 8.5 + f.x * 0.4) > 0.72;
   rig.beaconMesh.visible = Math.sin(simTime * 5 + f.y) > 0.4;
 
-  // Subtle ground/flare light cone only at dusk/night
+  // Subtle ground/flare light cone fading smoothly at dusk/night
   const lightsOn =
     f.state === 'LANDING' || f.state === 'TAKEOFF' || f.state === 'TAXI_IN' || f.state === 'TAXI_OUT';
-  rig.lightCone.visible = lightsOn && nightFactor > 0.35 && f.z < 1.2;
+  const coneGlow = smoothstep(0.28, 0.75, nightFactor);
+  rig.lightCone.visible = lightsOn && coneGlow > 0.01 && f.z < 1.2;
+  (rig.lightCone.material as THREE.MeshBasicMaterial).opacity = coneGlow * 0.085;
 
-  // Warm individual cabin window & subtle cockpit glow at dusk/night
-  rig.fusMat.emissiveIntensity = nightFactor > 0.22 ? 1.15 * nightFactor : 0;
+  // Warm individual cabin window & subtle cockpit glow fading smoothly at dusk/night
+  const winGlow = smoothstep(0.10, 0.68, nightFactor);
+  rig.fusMat.emissiveIntensity = winGlow * 1.15;
 
   // Only show ground selection ring when on/near the ground (no mid-air ring!)
   rig.selRing.visible = selected && f.z < 0.35;

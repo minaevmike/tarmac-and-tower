@@ -495,11 +495,11 @@ export class GameEngine {
   public getEffectiveTimeOfDay(): number {
     switch (this.timeMode) {
       case 'day':
-        return 0.25;
+        return 0.28;
       case 'sunset':
-        return 0.62;
+        return 0.58;
       case 'night':
-        return 0.88;
+        return 0.82;
       case 'auto':
       default:
         return this.timeOfDay;
@@ -577,7 +577,7 @@ export class GameEngine {
     this.simTime += dt;
 
     if (this.timeMode === 'auto') {
-      this.timeOfDay = (this.timeOfDay + dt * 0.0028) % 1;
+      this.timeOfDay = (this.timeOfDay + dt * 0.0018) % 1;
     }
 
     this.updateSpawner(dt);

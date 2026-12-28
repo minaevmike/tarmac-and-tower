@@ -24,21 +24,165 @@ function clamp(n: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, n));
 }
 
-function getLightingFactors(timeOfDay: number): { night: number; sunset: number } {
-  let night = 0;
-  let sunset = 0;
-  if (timeOfDay >= 0.45 && timeOfDay < 0.7) {
-    const t = (timeOfDay - 0.45) / 0.25;
-    sunset = Math.sin(t * Math.PI);
-    night = Math.max(0, (t - 0.55) / 0.45) * 0.82;
-  } else if (timeOfDay >= 0.7 && timeOfDay < 0.92) {
-    night = 0.88;
-  } else if (timeOfDay >= 0.92) {
-    const t = (timeOfDay - 0.92) / 0.08;
-    night = (1 - t) * 0.88;
-    sunset = Math.sin(t * Math.PI) * 0.6;
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+interface AtmosphereKeyframe {
+  t: number;
+  night: number;
+  dusk: number;
+  sunInt: number;
+  hemiInt: number;
+  sunColor: THREE.Color;
+  sunPos: THREE.Vector3;
+  hemiSky: THREE.Color;
+}
+
+const ATMOSPHERE_KEYFRAMES: AtmosphereKeyframe[] = [
+  {
+    t: 0.0,
+    night: 0.28,
+    dusk: 0.72,
+    sunInt: 0.95,
+    hemiInt: 0.62,
+    sunColor: new THREE.Color('#ffba86'),
+    sunPos: new THREE.Vector3(28, 12, 22),
+    hemiSky: new THREE.Color('#fcd5b4'),
+  },
+  {
+    t: 0.12,
+    night: 0.0,
+    dusk: 0.0,
+    sunInt: 1.78,
+    hemiInt: 0.88,
+    sunColor: new THREE.Color('#fff7e6'),
+    sunPos: new THREE.Vector3(24, 24, 28),
+    hemiSky: new THREE.Color('#dbeafe'),
+  },
+  {
+    t: 0.28,
+    night: 0.0,
+    dusk: 0.0,
+    sunInt: 1.88,
+    hemiInt: 0.94,
+    sunColor: new THREE.Color('#fffaf0'),
+    sunPos: new THREE.Vector3(14, 28, 32),
+    hemiSky: new THREE.Color('#e0f2fe'),
+  },
+  {
+    t: 0.44,
+    night: 0.0,
+    dusk: 0.18,
+    sunInt: 1.72,
+    hemiInt: 0.84,
+    sunColor: new THREE.Color('#ffe5bd'),
+    sunPos: new THREE.Vector3(-6, 22, 30),
+    hemiSky: new THREE.Color('#fde6c8'),
+  },
+  {
+    t: 0.58,
+    night: 0.14,
+    dusk: 1.0,
+    sunInt: 1.32,
+    hemiInt: 0.64,
+    sunColor: new THREE.Color('#ffa45e'),
+    sunPos: new THREE.Vector3(-22, 13, 24),
+    hemiSky: new THREE.Color('#fdba74'),
+  },
+  {
+    t: 0.69,
+    night: 0.72,
+    dusk: 0.45,
+    sunInt: 0.55,
+    hemiInt: 0.48,
+    sunColor: new THREE.Color('#8fb4e8'),
+    sunPos: new THREE.Vector3(-18, 16, 20),
+    hemiSky: new THREE.Color('#64748b'),
+  },
+  {
+    t: 0.82,
+    night: 0.92,
+    dusk: 0.0,
+    sunInt: 0.36,
+    hemiInt: 0.42,
+    sunColor: new THREE.Color('#93c5fd'),
+    sunPos: new THREE.Vector3(-10, 22, 18),
+    hemiSky: new THREE.Color('#334155'),
+  },
+  {
+    t: 0.92,
+    night: 0.72,
+    dusk: 0.35,
+    sunInt: 0.48,
+    hemiInt: 0.48,
+    sunColor: new THREE.Color('#a5b4fc'),
+    sunPos: new THREE.Vector3(20, 14, 18),
+    hemiSky: new THREE.Color('#6366f1'),
+  },
+  {
+    t: 1.0,
+    night: 0.28,
+    dusk: 0.72,
+    sunInt: 0.95,
+    hemiInt: 0.62,
+    sunColor: new THREE.Color('#ffba86'),
+    sunPos: new THREE.Vector3(28, 12, 22),
+    hemiSky: new THREE.Color('#fcd5b4'),
+  },
+];
+
+const _duskGround = new THREE.Color('#7c5c43');
+const _nightGround = new THREE.Color('#182436');
+const _cloudDay = new THREE.Color('#ffffff');
+const _cloudDusk = new THREE.Color('#ffd4b2');
+const _cloudNight = new THREE.Color('#2c3e55');
+
+function sampleAtmosphere(
+  rawT: number,
+  daySky: THREE.Color,
+  duskSky: THREE.Color,
+  nightSky: THREE.Color,
+  dayGround: THREE.Color,
+  out: {
+    night: number;
+    dusk: number;
+    sunInt: number;
+    hemiInt: number;
+    skyColor: THREE.Color;
+    sunColor: THREE.Color;
+    sunPos: THREE.Vector3;
+    hemiSky: THREE.Color;
+    hemiGround: THREE.Color;
   }
-  return { night, sunset };
+): void {
+  const t = ((rawT % 1) + 1) % 1;
+  let a = ATMOSPHERE_KEYFRAMES[0];
+  let b = ATMOSPHERE_KEYFRAMES[1];
+  for (let i = 0; i < ATMOSPHERE_KEYFRAMES.length - 1; i++) {
+    if (t >= ATMOSPHERE_KEYFRAMES[i].t && t <= ATMOSPHERE_KEYFRAMES[i + 1].t) {
+      a = ATMOSPHERE_KEYFRAMES[i];
+      b = ATMOSPHERE_KEYFRAMES[i + 1];
+      break;
+    }
+  }
+  const span = Math.max(0.0001, b.t - a.t);
+  const u = smoothstep(0, 1, (t - a.t) / span);
+
+  out.night = a.night + (b.night - a.night) * u;
+  out.dusk = a.dusk + (b.dusk - a.dusk) * u;
+  out.sunInt = a.sunInt + (b.sunInt - a.sunInt) * u;
+  out.hemiInt = a.hemiInt + (b.hemiInt - a.hemiInt) * u;
+  out.sunColor.copy(a.sunColor).lerp(b.sunColor, u);
+  out.sunPos.copy(a.sunPos).lerp(b.sunPos, u);
+  out.hemiSky.copy(a.hemiSky).lerp(b.hemiSky, u);
+
+  out.skyColor.copy(daySky).lerp(duskSky, out.dusk).lerp(nightSky, out.night);
+  out.hemiGround
+    .copy(dayGround)
+    .lerp(_duskGround, out.dusk * 0.45)
+    .lerp(_nightGround, out.night * 0.82);
 }
 
 interface StandVisual {
@@ -62,6 +206,20 @@ export class ThreeSceneRenderer {
   private daySky = new THREE.Color('#8ec5ee');
   private duskSky = new THREE.Color('#e9986b');
   private nightSky = new THREE.Color('#132238');
+  private dayGroundColor = new THREE.Color('#5d8a4b');
+  private displayTimeOfDay: number | null = null;
+  private lastRenderMs = 0;
+  private atmoOut = {
+    night: 0,
+    dusk: 0,
+    sunInt: 1.88,
+    hemiInt: 0.94,
+    skyColor: new THREE.Color('#8ec5ee'),
+    sunColor: new THREE.Color('#fffaf0'),
+    sunPos: new THREE.Vector3(14, 28, 32),
+    hemiSky: new THREE.Color('#e0f2fe'),
+    hemiGround: new THREE.Color('#5d8a4b'),
+  };
 
   private airportGroup = new THREE.Group();
   private builtAirportVersion = -1;
@@ -73,6 +231,8 @@ export class ThreeSceneRenderer {
   private windmillBlades: THREE.Object3D[] = [];
   private approachLights: THREE.MeshBasicMaterial[] = [];
   private taxiLightsGroup: THREE.Group | null = null;
+  private taxiLightMat: THREE.MeshBasicMaterial | null = null;
+  private cloudMat: THREE.MeshStandardMaterial | null = null;
   private clouds: Array<{ mesh: THREE.Group; speed: number; baseX: number }> = [];
   private waterTex: THREE.CanvasTexture | null = null;
 
@@ -173,6 +333,8 @@ export class ThreeSceneRenderer {
     this.windmillBlades = [];
     this.approachLights = [];
     this.clouds = [];
+    this.cloudMat = null;
+    this.taxiLightMat = null;
     this.facilityGroups = {
       baggageHall: null,
       dutyFree: null,
@@ -189,17 +351,18 @@ export class ThreeSceneRenderer {
     // Sky palette tuned per biome
     if (cfg.biome === 'swiss_snow') {
       this.daySky.set('#a8d2f4');
-      this.hemiLight.groundColor.set('#cbd5e1');
+      this.dayGroundColor.set('#cbd5e1');
     } else if (cfg.biome === 'desert_skyline') {
       this.daySky.set('#84c7f2');
-      this.hemiLight.groundColor.set('#d4a36a');
+      this.dayGroundColor.set('#d4a36a');
     } else if (cfg.biome === 'dutch_polder') {
       this.daySky.set('#8ec5ee');
-      this.hemiLight.groundColor.set('#6aa356');
+      this.dayGroundColor.set('#6aa356');
     } else {
       this.daySky.set('#8ec5ee');
-      this.hemiLight.groundColor.set('#5d8a4b');
+      this.dayGroundColor.set('#5d8a4b');
     }
+    this.hemiLight.groundColor.copy(this.dayGroundColor);
 
     this.buildBiomeEnvironment(cfg.biome);
     this.buildLandside(cfg);
@@ -1114,8 +1277,9 @@ export class ThreeSceneRenderer {
       color: '#ffffff',
       roughness: 0.95,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.84,
     });
+    this.cloudMat = cloudMat;
     for (const [bx, by, bz, speed] of [
       [4, 16.5, -18, 0.65],
       [22, 18.5, -21, 0.45],
@@ -1170,7 +1334,8 @@ export class ThreeSceneRenderer {
     }
 
     this.taxiLightsGroup = new THREE.Group();
-    const blueMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+    const blueMat = new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0 });
+    this.taxiLightMat = blueMat;
     for (let x = 6.5; x <= 33; x += 3.2) {
       for (const tz of [cfg.taxiAlphaY - 0.9, cfg.taxiAlphaY + 0.9]) {
         const b = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), blueMat);
@@ -1186,35 +1351,60 @@ export class ThreeSceneRenderer {
       this.rebuildAirport(engine);
     }
 
-    const { night, sunset } = getLightingFactors(engine.getEffectiveTimeOfDay());
+    const now = performance.now();
+    const realDt = this.lastRenderMs > 0 ? clamp((now - this.lastRenderMs) / 1000, 0, 0.1) : 0.016;
+    this.lastRenderMs = now;
 
-    if (night > 0.5) {
-      this.skyColor.copy(this.daySky).lerp(this.nightSky, night);
-      this.hemiLight.intensity = 0.42;
-      this.sunLight.intensity = 0.35;
-      this.sunLight.color.set('#93c5fd');
-      this.sunLight.position.set(-10, 22, 18);
-    } else if (sunset > 0.25) {
-      this.skyColor.copy(this.daySky).lerp(this.duskSky, sunset);
-      this.hemiLight.intensity = 0.65;
-      this.sunLight.intensity = 1.45;
-      this.sunLight.color.set('#ffb370');
-      this.sunLight.position.set(-22, 14, 24);
+    const targetTime = engine.getEffectiveTimeOfDay();
+    if (this.displayTimeOfDay === null) {
+      this.displayTimeOfDay = targetTime;
     } else {
-      this.skyColor.copy(this.daySky);
-      this.hemiLight.intensity = 0.92;
-      this.sunLight.intensity = 1.85;
-      this.sunLight.color.set('#fff8eb');
-      this.sunLight.position.set(14, 28, 32);
+      // Smoothly glide along the shortest circular path around [0, 1) even when paused
+      let diff = targetTime - this.displayTimeOfDay;
+      if (diff > 0.5) diff -= 1;
+      if (diff < -0.5) diff += 1;
+      const damp = 1 - Math.exp(-2.4 * realDt);
+      this.displayTimeOfDay = (((this.displayTimeOfDay + diff * damp) % 1) + 1) % 1;
     }
+
+    sampleAtmosphere(
+      this.displayTimeOfDay,
+      this.daySky,
+      this.duskSky,
+      this.nightSky,
+      this.dayGroundColor,
+      this.atmoOut
+    );
+    const { night, dusk } = this.atmoOut;
+
+    this.skyColor.copy(this.atmoOut.skyColor);
     (this.scene.background as THREE.Color).copy(this.skyColor);
     this.fog.color.copy(this.skyColor);
 
-    const glow = Math.max(night * 1.15, sunset * 0.45);
+    this.hemiLight.intensity = this.atmoOut.hemiInt;
+    this.hemiLight.color.copy(this.atmoOut.hemiSky);
+    this.hemiLight.groundColor.copy(this.atmoOut.hemiGround);
+    this.sunLight.intensity = this.atmoOut.sunInt;
+    this.sunLight.color.copy(this.atmoOut.sunColor);
+    this.sunLight.position.copy(this.atmoOut.sunPos);
+
+    const glow = Math.max(smoothstep(0.08, 0.85, night) * 1.15, smoothstep(0.15, 0.95, dusk) * 0.48);
     for (const gm of this.glassMats) gm.emissiveIntensity = glow;
-    for (const sm of this.skylineWindowMats) sm.emissiveIntensity = Math.max(night * 0.75, sunset * 0.28);
+    for (const sm of this.skylineWindowMats) {
+      sm.emissiveIntensity = Math.max(smoothstep(0.12, 0.88, night) * 0.78, smoothstep(0.2, 0.95, dusk) * 0.3);
+    }
     for (const pl of this.apronGlowLights) pl.intensity = glow * 2.2;
-    if (this.taxiLightsGroup) this.taxiLightsGroup.visible = night > 0.2 || sunset > 0.4;
+
+    if (this.taxiLightMat && this.taxiLightsGroup) {
+      const taxiGlow = clamp((night * 1.35 + dusk * 0.65 - 0.12) / 0.55, 0, 1);
+      this.taxiLightMat.opacity = taxiGlow;
+      this.taxiLightsGroup.visible = taxiGlow > 0.01;
+    }
+
+    if (this.cloudMat) {
+      this.cloudMat.opacity = clamp(0.84 * (1 - night * 0.88), 0.08, 0.84);
+      this.cloudMat.color.copy(_cloudDay).lerp(_cloudDusk, dusk * 0.7).lerp(_cloudNight, night * 0.85);
+    }
 
     if (this.radarBar) this.radarBar.rotation.y = engine.simTime * 2.2;
     if (this.towerBeacon) this.towerBeacon.visible = Math.sin(engine.simTime * 4.5) > 0.15;
@@ -1227,7 +1417,7 @@ export class ThreeSceneRenderer {
 
     for (const c of this.clouds) {
       c.mesh.position.x = -25 + ((c.baseX + 25 + engine.simTime * c.speed) % 90);
-      c.mesh.visible = night < 0.7;
+      c.mesh.visible = true;
     }
 
     const activeSeq = Math.floor(engine.simTime * 6) % 4;
