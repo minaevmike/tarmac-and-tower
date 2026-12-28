@@ -162,6 +162,73 @@ button:disabled {
   color: #fcd34d;
 }
 
+.runway-pill.snow {
+  background: rgba(14, 165, 233, 0.24);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
+.runway-pill.plowing {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fde68a;
+}
+
+.weather-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.weather-pill.rain {
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+.weather-pill.snow {
+  color: #e0f2fe;
+  border-color: rgba(125, 211, 252, 0.45);
+}
+
+.weather-pill.snow-warn {
+  background: rgba(217, 119, 6, 0.22);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+}
+
+.weather-pill.snow-closed {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: rgba(56, 189, 248, 0.82);
+  color: #f0f9ff;
+  animation: pulseBorder 1.5s ease-in-out infinite;
+}
+
+.weather-pill.plowing {
+  background: rgba(245, 158, 11, 0.28);
+  border-color: rgba(251, 191, 36, 0.78);
+  color: #fde68a;
+}
+
+.weather-pill.sand {
+  background: rgba(180, 83, 9, 0.26);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fed7aa;
+}
+
+@keyframes pulseBorder {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(56, 189, 248, 0); }
+}
+
 .rwy-dot {
   width: 7px;
   height: 7px;
@@ -1059,6 +1126,103 @@ button:disabled {
   box-shadow: 0 4px 14px rgba(16, 185, 129, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
+.big-action-btn.snow {
+  background: linear-gradient(135deg, #0369a1, #38bdf8);
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.snow-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 10px 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(217, 119, 6, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.snow-banner.closed {
+  background: rgba(14, 165, 233, 0.22);
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #e0f2fe;
+}
+
+.snow-banner.plowing {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+.snow-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.snow-banner-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.snow-banner-track {
+  width: 72px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(15, 23, 42, 0.6);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.snow-banner-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  border-radius: 99px;
+  transition: width 0.15s linear;
+}
+
+.snow-meter-wrap {
+  margin-top: 8px;
+}
+
+.snow-meter-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-bottom: 4px;
+}
+
+.snow-meter-track {
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(15, 23, 42, 0.72);
+  overflow: hidden;
+}
+
+.snow-meter-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #bae6fd);
+  border-radius: 99px;
+  transition: width 0.2s ease;
+}
+
+.snow-meter-fill.closed {
+  background: linear-gradient(90deg, #f59e0b, #ef4444);
+}
+
 .stand-picker {
   margin-top: 10px;
 }
@@ -1758,5 +1922,10 @@ button:disabled {
   .airport-badge {
     padding: 4px 8px;
     font-size: 12px;
+  }
+
+  .weather-pill {
+    padding: 4px 7px;
+    font-size: 11px;
   }
 }

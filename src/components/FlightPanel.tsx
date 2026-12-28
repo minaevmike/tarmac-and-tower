@@ -12,6 +12,7 @@ import {
   Zap,
   Lock,
   Sparkles,
+  Snowflake,
   X,
 } from 'lucide-react';
 import {
@@ -42,6 +43,7 @@ interface FlightPanelProps {
   onBuyAirBridge: (standId: string) => void;
   onBuySupervisor: (standId: string) => void;
   onToggleSupervisor: (standId: string) => void;
+  onDispatchSnowplows: () => void;
 }
 
 type FilterTab = 'arrivals' | 'ground' | 'departures';
@@ -111,6 +113,7 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
   onBuyAirBridge,
   onBuySupervisor,
   onToggleSupervisor,
+  onDispatchSnowplows,
 }) => {
   const [tab, setTab] = useState<FilterTab>('arrivals');
 
@@ -263,6 +266,12 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
 
         {f.state === 'APPROACHING' && (
           <div className="action-stack">
+            {snap.runwaySnowClosed && !snap.snowplowActive && (
+              <button className="big-action-btn snow" onClick={onDispatchSnowplows}>
+                <Snowflake size={18} />
+                <span>Clear Snow from Runway ({snap.runwaySnow}%)</span>
+              </button>
+            )}
             <button
               className="big-action-btn sky"
               disabled={snap.landingRwyBusy}
@@ -270,9 +279,13 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
             >
               <PlaneLanding size={18} />
               <span>
-                {snap.landingRwyBusy
-                  ? `RWY ${snap.landingRwyLabel} Busy (${snap.landingRwyOwnerLabel})`
-                  : `Clear to Land · RWY ${snap.landingRwyLabel}`}
+                {snap.snowplowActive
+                  ? `Snowplows Clearing (${Math.round(snap.snowplowProgress * 100)}%)`
+                  : snap.runwaySnowClosed
+                    ? `RWY ${snap.landingRwyLabel} Snowbound`
+                    : snap.landingRwyBusy
+                      ? `RWY ${snap.landingRwyLabel} Busy (${snap.landingRwyOwnerLabel})`
+                      : `Clear to Land · RWY ${snap.landingRwyLabel}`}
               </span>
             </button>
           </div>
@@ -380,6 +393,12 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
                 {f.delayPenaltyRel > 0 ? ` · -${f.delayPenaltyRel} Rel` : ''}
               </div>
             )}
+            {snap.runwaySnowClosed && !snap.snowplowActive && (
+              <button className="big-action-btn snow" onClick={onDispatchSnowplows}>
+                <Snowflake size={18} />
+                <span>Clear Snow from Runway ({snap.runwaySnow}%)</span>
+              </button>
+            )}
             <button
               className="big-action-btn emerald"
               disabled={snap.takeoffRwyBusy}
@@ -387,9 +406,13 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
             >
               <PlaneTakeoff size={18} />
               <span>
-                {snap.takeoffRwyBusy
-                  ? `RWY ${snap.takeoffRwyLabel} Busy (${snap.takeoffRwyOwnerLabel})`
-                  : `Clear for Takeoff · RWY ${snap.takeoffRwyLabel}`}
+                {snap.snowplowActive
+                  ? `Snowplows Clearing (${Math.round(snap.snowplowProgress * 100)}%)`
+                  : snap.runwaySnowClosed
+                    ? `RWY ${snap.takeoffRwyLabel} Snowbound`
+                    : snap.takeoffRwyBusy
+                      ? `RWY ${snap.takeoffRwyLabel} Busy (${snap.takeoffRwyOwnerLabel})`
+                      : `Clear for Takeoff · RWY ${snap.takeoffRwyLabel}`}
               </span>
             </button>
           </div>
@@ -554,6 +577,33 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
   return (
     <aside className={`flight-panel ${selected || selectedStand ? 'has-selected' : ''}`}>
       {selected ? renderSelectedCard(selected) : selectedStand ? renderSelectedStandCard(selectedStand) : null}
+
+      {(snap.runwaySnow >= 60 || snap.snowplowActive) && (
+        <div className={`snow-banner ${snap.snowplowActive ? 'plowing' : snap.runwaySnowClosed ? 'closed' : ''}`}>
+          <div className="snow-banner-main">
+            <Snowflake size={14} />
+            <span>
+              {snap.snowplowActive
+                ? `Snowplows clearing · ${Math.round(snap.snowplowProgress * 100)}%`
+                : snap.runwaySnowClosed
+                  ? `Runway snowbound (${snap.runwaySnow}%)`
+                  : `Heavy snow (${snap.runwaySnow}%)`}
+            </span>
+          </div>
+          {snap.snowplowActive ? (
+            <div className="snow-banner-track">
+              <div
+                className="snow-banner-fill"
+                style={{ width: `${Math.round(snap.snowplowProgress * 100)}%` }}
+              />
+            </div>
+          ) : (
+            <button className="snow-banner-btn" onClick={onDispatchSnowplows}>
+              Clear Snow
+            </button>
+          )}
+        </div>
+      )}
 
       {urgentFlight && (
         <button

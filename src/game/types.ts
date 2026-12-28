@@ -45,6 +45,10 @@ export type FlightState =
 
 export type TimeMode = 'auto' | 'day' | 'sunset' | 'night';
 
+export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'snow' | 'sandstorm';
+
+export type WeatherMode = 'auto' | WeatherType;
+
 export type SimSpeed = 1 | 2 | 4;
 
 export interface Vec2 {
@@ -246,6 +250,7 @@ export interface AirportConfig {
   apronEntries: number[];
   serviceRoadY: number;
   touchdownX: number;
+  weatherWeights: Partial<Record<WeatherType, number>>;
   terminals: TerminalSpec[];
   stands: StandSpec[];
   preferredSizes?: AircraftSize[];
@@ -338,6 +343,7 @@ export interface SaveData {
   towerAssistantUnlocked: boolean;
   towerAssistantEnabled: boolean;
   timeMode: TimeMode;
+  weatherMode?: WeatherMode;
   muted: boolean;
   // Legacy v1 fields (kept optional for clean migration)
   standUnlocks?: Record<string, boolean>;
@@ -363,6 +369,12 @@ export interface UISnapshot {
   simSpeed: SimSpeed;
   timeMode: TimeMode;
   timeOfDay: number;
+  weather: WeatherType;
+  weatherMode: WeatherMode;
+  runwaySnow: number;
+  runwaySnowClosed: boolean;
+  snowplowActive: boolean;
+  snowplowProgress: number;
   muted: boolean;
 
   currentAirportId: AirportId;

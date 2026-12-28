@@ -10,6 +10,10 @@ import {
   Sunset,
   Moon,
   ChevronDown,
+  Cloud,
+  CloudRain,
+  Snowflake,
+  Wind,
 } from 'lucide-react';
 import type { ShopTab } from './ShopModal';
 import type { SimSpeed, UISnapshot } from '../game/types';
@@ -20,6 +24,7 @@ interface TopBarProps {
   onSpeed: (speed: SimSpeed) => void;
   onMuteToggle: () => void;
   onOpenShop: (tab: ShopTab) => void;
+  onDispatchSnowplows: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -28,6 +33,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSpeed,
   onMuteToggle,
   onOpenShop,
+  onDispatchSnowplows,
 }) => {
   const xpRange = Math.max(1, snap.xpForNextLevel - snap.xpForCurrentLevel);
   const xpPct = Math.min(100, Math.max(0, ((snap.xp - snap.xpForCurrentLevel) / xpRange) * 100));
@@ -40,6 +46,43 @@ export const TopBar: React.FC<TopBarProps> = ({
     ) : (
       <Sun size={14} />
     );
+
+  const weatherIcon =
+    snap.weather === 'snow' ? (
+      <Snowflake size={13} />
+    ) : snap.weather === 'rain' ? (
+      <CloudRain size={13} />
+    ) : snap.weather === 'sandstorm' ? (
+      <Wind size={13} />
+    ) : snap.weather === 'cloudy' ? (
+      <Cloud size={13} />
+    ) : (
+      <Sun size={13} />
+    );
+
+  const weatherClass = snap.snowplowActive
+    ? 'plowing'
+    : snap.runwaySnowClosed
+      ? 'snow-closed'
+      : snap.runwaySnow >= 45
+        ? 'snow-warn'
+        : snap.weather === 'sandstorm'
+          ? 'sand'
+          : snap.weather === 'snow'
+            ? 'snow'
+            : snap.weather === 'rain'
+              ? 'rain'
+              : '';
+
+  const weatherLabel = snap.snowplowActive
+    ? `Plowing ${Math.round(snap.snowplowProgress * 100)}%`
+    : snap.runwaySnow >= 10
+      ? snap.runwaySnowClosed
+        ? `${snap.runwaySnow}% Clear!`
+        : `${snap.runwaySnow}% Snow`
+      : snap.weather === 'sandstorm'
+        ? 'Sand'
+        : snap.weather.charAt(0).toUpperCase() + snap.weather.slice(1);
 
   return (
     <header className="top-bar">
@@ -80,18 +123,48 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
+        <button
+          className={`weather-pill ${weatherClass}`}
+          onClick={() => {
+            if (!snap.snowplowActive && snap.runwaySnow >= 10) {
+              onDispatchSnowplows();
+            } else {
+              onOpenShop('tower');
+            }
+          }}
+          title={
+            snap.snowplowActive
+              ? `Snowplows clearing runway (${Math.round(snap.snowplowProgress * 100)}%)`
+              : snap.runwaySnow >= 10
+                ? `Runway snow ${snap.runwaySnow}% — Click to dispatch Snowplows!`
+                : `Weather: ${snap.weather} — Click to open Tower Weather settings`
+          }
+          aria-label={`Weather ${snap.weather}, runway snow ${snap.runwaySnow} percent`}
+        >
+          {weatherIcon}
+          <span className={snap.runwaySnow >= 10 || snap.snowplowActive ? '' : 'hide-xs'}>
+            {weatherLabel}
+          </span>
+        </button>
+
         {snap.runwayConfig === 'single' ? (
-          <div className={`runway-pill hide-sm ${snap.landingRwyBusy ? 'busy' : 'clear'}`}>
+          <div
+            className={`runway-pill hide-sm ${snap.snowplowActive ? 'plowing' : snap.runwaySnowClosed ? 'snow' : snap.landingRwyBusy ? 'busy' : 'clear'}`}
+          >
             <span className="rwy-dot" />
             <span>{snap.landingRwyBusy ? `${snap.landingRwyLabel} ${snap.landingRwyOwnerLabel}` : `RWY ${snap.landingRwyLabel}`}</span>
           </div>
         ) : (
           <div className="rwy-dual-wrap hide-sm">
-            <div className={`runway-pill ${snap.landingRwyBusy ? 'busy' : 'clear'}`}>
+            <div
+              className={`runway-pill ${snap.snowplowActive ? 'plowing' : snap.runwaySnowClosed ? 'snow' : snap.landingRwyBusy ? 'busy' : 'clear'}`}
+            >
               <span className="rwy-dot" />
               <span>L {snap.landingRwyLabel}</span>
             </div>
-            <div className={`runway-pill ${snap.takeoffRwyBusy ? 'busy' : 'clear'}`}>
+            <div
+              className={`runway-pill ${snap.snowplowActive ? 'plowing' : snap.runwaySnowClosed ? 'snow' : snap.takeoffRwyBusy ? 'busy' : 'clear'}`}
+            >
               <span className="rwy-dot" />
               <span>T/O {snap.takeoffRwyLabel}</span>
             </div>

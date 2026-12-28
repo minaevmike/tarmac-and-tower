@@ -15,6 +15,10 @@ import {
   Zap,
   Check,
   Users,
+  Cloud,
+  CloudRain,
+  Snowflake,
+  Wind,
 } from 'lucide-react';
 import { AIRPORT_CONFIGS, AIRPORT_ORDER } from '../game/airports';
 import {
@@ -39,7 +43,7 @@ import {
   getFacilityUpgradeCost,
   getVehiclePurchaseCost,
 } from '../game/data';
-import type { AirportId, FacilityType, TimeMode, UISnapshot, VehicleType } from '../game/types';
+import type { AirportId, FacilityType, TimeMode, UISnapshot, VehicleType, WeatherMode, WeatherType } from '../game/types';
 
 export type ShopTab = 'airports' | 'stands' | 'terminal' | 'fleet' | 'airlines' | 'tower';
 
@@ -65,6 +69,8 @@ interface ShopModalProps {
   onUnlockTowerAssistant: () => void;
   onToggleTowerAssistant: () => void;
   onSetTimeMode: (mode: TimeMode) => void;
+  onSetWeatherMode: (mode: WeatherMode) => void;
+  onDispatchSnowplows: () => void;
   onResetSave: () => void;
 }
 
@@ -90,6 +96,8 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   onUnlockTowerAssistant,
   onToggleTowerAssistant,
   onSetTimeMode,
+  onSetWeatherMode,
+  onDispatchSnowplows,
   onResetSave,
 }) => {
   if (!open) return null;
@@ -569,7 +577,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     <strong>Tower Assistant (Auto-ATC)</strong>
                   </div>
                   <div className="sc-desc">
-                    Automatically clears landings, assigns compatible stands, and clears takeoffs.
+                    Automatically clears landings, assigns compatible stands, clears takeoffs, and dispatches Snowplows.
                   </div>
                 </div>
                 <div className="sc-actions">
@@ -616,6 +624,76 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       {m.icon} {m.label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="shop-card">
+                <div className="sc-info">
+                  <div className="sc-title">
+                    <Snowflake size={15} />
+                    <strong>Weather &amp; Winter Ops</strong>
+                  </div>
+                  <div className="sc-desc">
+                    Regional conditions for {snap.airportShortName}. Snow accumulates on runways and closes them at 80%.
+                  </div>
+                  {('snow' in AIRPORT_CONFIGS[snap.currentAirportId].weatherWeights || snap.runwaySnow > 0) && (
+                    <div className="snow-meter-wrap">
+                      <div className="snow-meter-label">
+                        <span>Runway Snow</span>
+                        <strong>{snap.snowplowActive ? `Plowing ${Math.round(snap.snowplowProgress * 100)}%` : `${snap.runwaySnow}%`}</strong>
+                      </div>
+                      <div className="snow-meter-track">
+                        <div
+                          className={`snow-meter-fill ${snap.runwaySnowClosed ? 'closed' : ''}`}
+                          style={{ width: `${snap.runwaySnow}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="sc-actions multi-actions">
+                  <div className="time-btns">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto', icon: <Clock size={13} /> },
+                        ...(Object.keys(AIRPORT_CONFIGS[snap.currentAirportId].weatherWeights) as WeatherType[]).map((w) => ({
+                          id: w,
+                          label: w === 'sandstorm' ? 'Sand' : w.charAt(0).toUpperCase() + w.slice(1),
+                          icon:
+                            w === 'snow' ? (
+                              <Snowflake size={13} />
+                            ) : w === 'rain' ? (
+                              <CloudRain size={13} />
+                            ) : w === 'sandstorm' ? (
+                              <Wind size={13} />
+                            ) : w === 'cloudy' ? (
+                              <Cloud size={13} />
+                            ) : (
+                              <Sun size={13} />
+                            ),
+                        })),
+                      ] as Array<{ id: WeatherMode; label: string; icon: React.ReactNode }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        className={`time-chip ${snap.weatherMode === m.id ? 'active' : ''}`}
+                        onClick={() => onSetWeatherMode(m.id)}
+                      >
+                        {m.icon} {m.label}
+                      </button>
+                    ))}
+                  </div>
+                  {(snap.runwaySnow >= 10 || snap.snowplowActive) && (
+                    <button
+                      className="buy-btn secondary"
+                      disabled={snap.snowplowActive}
+                      onClick={onDispatchSnowplows}
+                    >
+                      {snap.snowplowActive
+                        ? `Plowing ${Math.round(snap.snowplowProgress * 100)}%`
+                        : `Dispatch Snowplows`}
+                    </button>
+                  )}
                 </div>
               </div>
 

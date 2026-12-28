@@ -184,6 +184,7 @@ export const App: React.FC = () => {
             setShopOpen(true);
             soundEngine.playClick();
           }}
+          onDispatchSnowplows={() => engineRef.current?.dispatchSnowplows()}
         />
       )}
 
@@ -348,6 +349,7 @@ export const App: React.FC = () => {
             onBuyAirBridge={(id) => engineRef.current?.buyAirBridge(id)}
             onBuySupervisor={(id) => engineRef.current?.buySupervisor(id)}
             onToggleSupervisor={(id) => engineRef.current?.toggleSupervisor(id)}
+            onDispatchSnowplows={() => engineRef.current?.dispatchSnowplows()}
           />
         )}
       </div>
@@ -375,6 +377,8 @@ export const App: React.FC = () => {
           onUnlockTowerAssistant={() => engineRef.current?.unlockTowerAssistant()}
           onToggleTowerAssistant={() => engineRef.current?.toggleTowerAssistant()}
           onSetTimeMode={(m) => engineRef.current?.setTimeMode(m)}
+          onSetWeatherMode={(m) => engineRef.current?.setWeatherMode(m)}
+          onDispatchSnowplows={() => engineRef.current?.dispatchSnowplows()}
           onResetSave={() => engineRef.current?.resetSave()}
         />
       )}

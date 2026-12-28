@@ -139,6 +139,13 @@ const _nightGround = new THREE.Color('#182436');
 const _cloudDay = new THREE.Color('#ffffff');
 const _cloudDusk = new THREE.Color('#ffd4b2');
 const _cloudNight = new THREE.Color('#2c3e55');
+const _weatherCloudySky = new THREE.Color('#9fb0c4');
+const _weatherRainSky = new THREE.Color('#5f7288');
+const _weatherSnowSky = new THREE.Color('#cbd5e1');
+const _weatherSandSky = new THREE.Color('#d4a66a');
+const _precipSnowColor = new THREE.Color('#ffffff');
+const _precipRainColor = new THREE.Color('#bae6fd');
+const _precipSandColor = new THREE.Color('#f5c97a');
 
 function sampleAtmosphere(
   rawT: number,
@@ -312,6 +319,36 @@ export class ThreeSceneRenderer {
   private smokeMeshes: THREE.Mesh[] = [];
   private smokeGeo = new THREE.SphereGeometry(1, 8, 8);
 
+  // Weather atmosphere, precipitation, runway snow & snowplows
+  private wCloudy = 0;
+  private wRain = 0;
+  private wSnow = 0;
+  private wSand = 0;
+  private precipPoints: THREE.Points | null = null;
+  private precipPos: Float32Array | null = null;
+  private precipSeeds: Float32Array | null = null;
+  private precipMat: THREE.PointsMaterial | null = null;
+  private runwaySnowOverlays: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshStandardMaterial;
+    rwy: RunwayGeometry;
+    len: number;
+    angle: number;
+    ux: number;
+    uz: number;
+  }> = [];
+  private snowplowTrucks: Array<{
+    group: THREE.Group;
+    beacon: THREE.Mesh;
+    rwy: RunwayGeometry;
+    offsetSide: number;
+    lag: number;
+    angle: number;
+    ux: number;
+    uz: number;
+    len: number;
+  }> = [];
+
   constructor(canvas: HTMLCanvasElement, engine: GameEngine) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -412,6 +449,12 @@ export class ThreeSceneRenderer {
     this.expressTrainWindowMats = [];
     this.shuttleBusGroup = null;
     this.movingTaxiGroup = null;
+    this.precipPoints = null;
+    this.precipPos = null;
+    this.precipSeeds = null;
+    this.precipMat = null;
+    this.runwaySnowOverlays = [];
+    this.snowplowTrucks = [];
 
     const cfg = engine.getAirportConfig();
     this.builtAirportVersion = engine.airportVersion;
@@ -445,6 +488,7 @@ export class ThreeSceneRenderer {
     this.buildBiomeProps(cfg.biome, cfg);
     this.buildClouds();
     this.buildAirportLights(cfg);
+    this.buildWeatherSystem(cfg);
   }
 
   private buildBiomeEnvironment(biome: BiomeType, cfg: AirportConfig): void {
@@ -961,6 +1005,32 @@ export class ThreeSceneRenderer {
     mesh.position.set(cx, yOffset, cz);
     mesh.receiveShadow = true;
     this.airportGroup.add(mesh);
+
+    // Dynamic snow overlay blanket above runway
+    const snowMat = new THREE.MeshStandardMaterial({
+      color: '#f1f5f9',
+      roughness: 0.95,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const snowMesh = new THREE.Mesh(new THREE.PlaneGeometry(len, rwy.halfWidth * 2 + 0.25), snowMat);
+    snowMesh.rotation.x = -Math.PI / 2;
+    snowMesh.rotation.z = -angle;
+    snowMesh.position.set(cx, yOffset + 0.005, cz);
+    snowMesh.visible = false;
+    this.airportGroup.add(snowMesh);
+    this.runwaySnowOverlays.push({
+      mesh: snowMesh,
+      mat: snowMat,
+      rwy,
+      len,
+      angle,
+      ux: dx / Math.max(0.001, len),
+      uz: dz / Math.max(0.001, len),
+    });
   }
 
   private buildAirportPavement(cfg: AirportConfig): void {
@@ -2624,6 +2694,159 @@ export class ThreeSceneRenderer {
     this.airportGroup.add(this.taxiLightsGroup);
   }
 
+  private createSnowplowMesh(): { group: THREE.Group; beacon: THREE.Mesh } {
+    const group = new THREE.Group();
+    const cabMat = new THREE.MeshStandardMaterial({ color: '#f97316', roughness: 0.38, metalness: 0.15 });
+    const hopperMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.42 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.32, metalness: 0.65 });
+    const edgeMat = new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.4 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.78 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.7 });
+
+    // Chassis
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.22, 0.74), darkMat);
+    chassis.position.set(-0.08, 0.24, 0);
+    chassis.castShadow = true;
+    group.add(chassis);
+
+    // Orange Cab
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.56, 0.72), cabMat);
+    cab.position.set(0.38, 0.6, 0);
+    cab.castShadow = true;
+    group.add(cab);
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, 0.62), glassMat);
+    windshield.position.set(0.7, 0.68, 0);
+    group.add(windshield);
+
+    // Yellow Salt/De-ice Hopper Bed
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.44, 0.7), hopperMat);
+    bed.position.set(-0.46, 0.56, 0);
+    bed.castShadow = true;
+    group.add(bed);
+
+    // Wide Angled Front Plow Blade
+    const bladeGroup = new THREE.Group();
+    bladeGroup.position.set(1.04, 0.22, 0);
+    bladeGroup.rotation.y = 0.22;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.38, 1.38), bladeMat);
+    blade.castShadow = true;
+    bladeGroup.add(blade);
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 1.4), edgeMat);
+    edge.position.y = -0.14;
+    bladeGroup.add(edge);
+    group.add(bladeGroup);
+
+    // Wheels
+    const wheelGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.14, 10);
+    wheelGeo.rotateX(Math.PI / 2);
+    for (const [wx, wz] of [
+      [0.42, 0.38],
+      [0.42, -0.38],
+      [-0.25, 0.38],
+      [-0.25, -0.38],
+      [-0.68, 0.38],
+      [-0.68, -0.38],
+    ]) {
+      const w = new THREE.Mesh(wheelGeo, darkMat);
+      w.position.set(wx, 0.16, wz);
+      group.add(w);
+    }
+
+    // Headlights
+    const hlMat = new THREE.MeshBasicMaterial({ color: '#fef9c3' });
+    for (const hz of [-0.24, 0.24]) {
+      const hl = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), hlMat);
+      hl.position.set(0.74, 0.4, hz);
+      group.add(hl);
+    }
+
+    // Flashing Amber Roof Beacon
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.12, 0.16, 8),
+      new THREE.MeshBasicMaterial({ color: '#fbbf24' })
+    );
+    beacon.position.set(0.38, 0.96, 0);
+    group.add(beacon);
+
+    group.visible = false;
+    return { group, beacon };
+  }
+
+  private buildWeatherSystem(cfg: AirportConfig): void {
+    // Soft radial sprite texture for snow / rain / sand particles
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(16, 16, 2, 16, 16, 15);
+      grad.addColorStop(0, 'rgba(255,255,255,1)');
+      grad.addColorStop(0.55, 'rgba(255,255,255,0.75)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 32, 32);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    const count = 480;
+    const pos = new Float32Array(count * 3);
+    const seeds = new Float32Array(count * 2);
+    for (let i = 0; i < count; i++) {
+      pos[i * 3] = -8 + Math.random() * 60;
+      pos[i * 3 + 1] = Math.random() * 24;
+      pos[i * 3 + 2] = -6 + Math.random() * 42;
+      seeds[i * 2] = Math.random() * Math.PI * 2;
+      seeds[i * 2 + 1] = 0.7 + Math.random() * 0.6;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({
+      color: '#ffffff',
+      map: tex,
+      size: 0.28,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.visible = false;
+    this.airportGroup.add(pts);
+    this.precipPoints = pts;
+    this.precipPos = pos;
+    this.precipSeeds = seeds;
+    this.precipMat = mat;
+
+    // 2 animated snowplow trucks
+    const setups: Array<{ rwy: RunwayGeometry; offsetSide: number; lag: number }> =
+      cfg.runwayConfig === 'single'
+        ? [
+            { rwy: cfg.landingRwy, offsetSide: -0.68, lag: 0 },
+            { rwy: cfg.landingRwy, offsetSide: 0.68, lag: 0.07 },
+          ]
+        : [
+            { rwy: cfg.landingRwy, offsetSide: 0, lag: 0 },
+            { rwy: cfg.takeoffRwy, offsetSide: 0, lag: 0.02 },
+          ];
+    for (const s of setups) {
+      const dx = s.rwy.endX - s.rwy.startX;
+      const dz = s.rwy.endY - s.rwy.startY;
+      const len = Math.max(0.001, Math.hypot(dx, dz));
+      const { group, beacon } = this.createSnowplowMesh();
+      this.airportGroup.add(group);
+      this.snowplowTrucks.push({
+        group,
+        beacon,
+        rwy: s.rwy,
+        offsetSide: s.offsetSide,
+        lag: s.lag,
+        angle: Math.atan2(dz, dx),
+        ux: dx / len,
+        uz: dz / len,
+        len,
+      });
+    }
+  }
+
   public render(engine: GameEngine, overlayCtx: CanvasRenderingContext2D, viewW: number, viewH: number): void {
     if (this.builtAirportVersion !== engine.airportVersion) {
       this.rebuildAirport(engine);
@@ -2655,18 +2878,38 @@ export class ThreeSceneRenderer {
     );
     const { night, dusk } = this.atmoOut;
 
+    // Smoothly damp regional weather blend factors
+    const wDamp = 1 - Math.exp(-1.8 * realDt);
+    this.wCloudy += ((engine.weather === 'cloudy' ? 1 : 0) - this.wCloudy) * wDamp;
+    this.wRain += ((engine.weather === 'rain' ? 1 : 0) - this.wRain) * wDamp;
+    this.wSnow += ((engine.weather === 'snow' ? 1 : 0) - this.wSnow) * wDamp;
+    this.wSand += ((engine.weather === 'sandstorm' ? 1 : 0) - this.wSand) * wDamp;
+    const stormAmt = clamp(this.wRain + this.wSnow + this.wSand, 0, 1);
+
     this.skyColor.copy(this.atmoOut.skyColor);
+    const nightDim = 1 - night * 0.65;
+    if (this.wCloudy > 0.01) this.skyColor.lerp(_weatherCloudySky, this.wCloudy * 0.55 * nightDim);
+    if (this.wRain > 0.01) this.skyColor.lerp(_weatherRainSky, this.wRain * 0.72 * nightDim);
+    if (this.wSnow > 0.01) this.skyColor.lerp(_weatherSnowSky, this.wSnow * 0.62 * nightDim);
+    if (this.wSand > 0.01) this.skyColor.lerp(_weatherSandSky, this.wSand * 0.72 * nightDim);
+
     (this.scene.background as THREE.Color).copy(this.skyColor);
     this.fog.color.copy(this.skyColor);
+    this.fog.near = 56 - stormAmt * 28 - this.wCloudy * 6;
+    this.fog.far = 148 - stormAmt * 66 - this.wCloudy * 14;
 
-    this.hemiLight.intensity = this.atmoOut.hemiInt;
+    this.hemiLight.intensity = this.atmoOut.hemiInt * (1 - this.wRain * 0.16);
     this.hemiLight.color.copy(this.atmoOut.hemiSky);
     this.hemiLight.groundColor.copy(this.atmoOut.hemiGround);
-    this.sunLight.intensity = this.atmoOut.sunInt;
+    this.sunLight.intensity = this.atmoOut.sunInt * (1 - this.wCloudy * 0.25 - this.wRain * 0.42 - this.wSnow * 0.34 - this.wSand * 0.32);
     this.sunLight.color.copy(this.atmoOut.sunColor);
     this.sunLight.position.copy(this.atmoOut.sunPos);
 
-    const glow = Math.max(smoothstep(0.08, 0.85, night) * 1.15, smoothstep(0.15, 0.95, dusk) * 0.48);
+    const glow = Math.max(
+      smoothstep(0.08, 0.85, night) * 1.15,
+      smoothstep(0.15, 0.95, dusk) * 0.48,
+      stormAmt * 0.32
+    );
     for (const gm of this.glassMats) gm.emissiveIntensity = glow;
     for (const sm of this.skylineWindowMats) {
       sm.emissiveIntensity = Math.max(smoothstep(0.12, 0.88, night) * 0.78, smoothstep(0.2, 0.95, dusk) * 0.3);
@@ -2680,15 +2923,99 @@ export class ThreeSceneRenderer {
     }
 
     if (this.cloudMat) {
-      this.cloudMat.opacity = clamp(0.84 * (1 - night * 0.88), 0.08, 0.84);
-      this.cloudMat.color.copy(_cloudDay).lerp(_cloudDusk, dusk * 0.7).lerp(_cloudNight, night * 0.85);
+      const stormCloudBoost = clamp(this.wCloudy * 0.15 + this.wRain * 0.2 + this.wSnow * 0.18, 0, 0.25);
+      this.cloudMat.opacity = clamp((0.84 + stormCloudBoost) * (1 - night * 0.82), 0.12, 0.95);
+      this.cloudMat.color
+        .copy(_cloudDay)
+        .lerp(_weatherRainSky, this.wRain * 0.65)
+        .lerp(_weatherSandSky, this.wSand * 0.7)
+        .lerp(_cloudDusk, dusk * 0.6)
+        .lerp(_cloudNight, night * 0.82);
     }
 
     if (this.radarBar) this.radarBar.rotation.y = engine.simTime * 2.2;
     if (this.towerBeacon) this.towerBeacon.visible = Math.sin(engine.simTime * 4.5) > 0.15;
     if (this.windsockGroup) {
-      this.windsockGroup.rotation.y = Math.sin(engine.simTime * 2.4) * 0.18;
-      this.windsockGroup.rotation.z = -0.06 + Math.sin(engine.simTime * 4.2) * 0.05;
+      const windAmp = 1 + stormAmt * 1.65;
+      this.windsockGroup.rotation.y = Math.sin(engine.simTime * 2.4 * windAmp) * (0.18 * windAmp);
+      this.windsockGroup.rotation.z = -0.06 + stormAmt * 0.08 + Math.sin(engine.simTime * 4.2 * windAmp) * (0.05 * windAmp);
+    }
+
+    // Animate 3D weather precipitation particles (snow / rain / sandstorm)
+    if (this.precipPoints && this.precipPos && this.precipSeeds && this.precipMat) {
+      const precipOpacity = Math.max(this.wSnow * 0.88, this.wRain * 0.68, this.wSand * 0.56);
+      this.precipPoints.visible = precipOpacity > 0.02;
+      if (this.precipPoints.visible) {
+        this.precipMat.opacity = precipOpacity;
+        if (this.wSnow >= this.wRain && this.wSnow >= this.wSand) {
+          this.precipMat.color.copy(_precipSnowColor);
+          this.precipMat.size = 0.34;
+        } else if (this.wRain >= this.wSand) {
+          this.precipMat.color.copy(_precipRainColor);
+          this.precipMat.size = 0.22;
+        } else {
+          this.precipMat.color.copy(_precipSandColor);
+          this.precipMat.size = 0.44;
+        }
+
+        const pDt = engine.paused ? 0 : realDt * Math.min(2, engine.simSpeed);
+        const pos = this.precipPos;
+        const seeds = this.precipSeeds;
+        const count = pos.length / 3;
+        const fallSpeed = this.wSnow >= this.wRain && this.wSnow >= this.wSand ? 2.6 : this.wRain >= this.wSand ? 14.5 : 1.1;
+        const windX = this.wSand > this.wRain && this.wSand > this.wSnow ? 11.5 : this.wRain > this.wSnow ? -2.2 : 0.75;
+        for (let i = 0; i < count; i++) {
+          const i3 = i * 3;
+          const phase = seeds[i * 2];
+          const spd = seeds[i * 2 + 1];
+          pos[i3] += (windX + (this.wSnow > 0.3 ? Math.sin(engine.simTime * 1.4 + phase) * 0.8 : 0)) * spd * pDt;
+          pos[i3 + 1] -= fallSpeed * spd * pDt;
+          pos[i3 + 2] += (this.wSand > 0.3 ? Math.cos(engine.simTime + phase) * 0.9 : 0) * pDt;
+          if (pos[i3 + 1] < 0) pos[i3 + 1] += 24;
+          if (pos[i3] < -8) pos[i3] += 60;
+          if (pos[i3] > 52) pos[i3] -= 60;
+          if (pos[i3 + 2] < -6) pos[i3 + 2] += 42;
+          if (pos[i3 + 2] > 36) pos[i3 + 2] -= 42;
+        }
+        (this.precipPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+    }
+
+    // Update dynamic runway snow overlays (visibly scraped clear as plows pass!)
+    const snowFrac = clamp(engine.runwaySnow / 100, 0, 1);
+    for (const ov of this.runwaySnowOverlays) {
+      if (snowFrac <= 0.01 && !engine.snowplowActive) {
+        ov.mesh.visible = false;
+        continue;
+      }
+      ov.mesh.visible = true;
+      const baseOp = engine.snowplowActive
+        ? Math.max(0.25, Math.min(0.88, snowFrac * 1.1 + 0.15))
+        : snowFrac * 0.88;
+      ov.mat.opacity = baseOp;
+      const rem = engine.snowplowActive ? Math.max(0.02, 1 - engine.snowplowProgress) : 1;
+      ov.mesh.scale.x = rem;
+      const startOffset = engine.snowplowActive ? engine.snowplowProgress : 0;
+      const centerDist = ov.len * (startOffset + rem * 0.5);
+      ov.mesh.position.set(
+        ov.rwy.startX + ov.ux * centerDist,
+        ov.mesh.position.y,
+        ov.rwy.startY + ov.uz * centerDist
+      );
+    }
+
+    // Animate 3D orange/yellow Snowplow Trucks along runway(s)
+    const flashOn = Math.sin(engine.simTime * 14) > 0;
+    for (const tr of this.snowplowTrucks) {
+      tr.group.visible = engine.snowplowActive;
+      if (!engine.snowplowActive) continue;
+      const u = clamp((engine.snowplowProgress - tr.lag) / Math.max(0.1, 1 - tr.lag), 0, 1);
+      const dist = u * tr.len;
+      const px = tr.rwy.startX + tr.ux * dist - tr.uz * tr.offsetSide;
+      const pz = tr.rwy.startY + tr.uz * dist + tr.ux * tr.offsetSide;
+      tr.group.position.set(px, 0.03, pz);
+      tr.group.rotation.y = -tr.angle;
+      (tr.beacon.material as THREE.MeshBasicMaterial).color.set(flashOn ? '#fde047' : '#d97706');
     }
     if (this.waterTex) this.waterTex.offset.x = (engine.simTime * 0.05) % 1;
     for (const b of this.windmillBlades) b.rotation.z -= 0.025;
@@ -3105,6 +3432,40 @@ export class ThreeSceneRenderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(lbl.text, sp.x, sp.y + 0.5);
+        ctx.restore();
+      }
+    }
+
+    // Runway snow / snowplow status badge
+    if (engine.snowplowActive || engine.runwaySnow >= 50) {
+      const cfg = engine.getAirportConfig();
+      const r = cfg.landingRwy;
+      const sp = toScreen((r.startX + r.endX) * 0.5, 0.55, (r.startY + r.endY) * 0.5);
+      if (sp) {
+        const txt = engine.snowplowActive
+          ? `PLOWS CLEARING · ${Math.round(engine.snowplowProgress * 100)}%`
+          : engine.runwaySnow >= 80
+            ? `RUNWAY SNOWBOUND · ${Math.round(engine.runwaySnow)}%`
+            : `RUNWAY SNOW · ${Math.round(engine.runwaySnow)}%`;
+        const stroke = engine.snowplowActive
+          ? '#fbbf24'
+          : engine.runwaySnow >= 80
+            ? '#38bdf8'
+            : '#f59e0b';
+        ctx.save();
+        ctx.font = '800 10.5px system-ui, sans-serif';
+        const tw = ctx.measureText(txt).width + 18;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(sp.x - tw / 2, sp.y - 10.5, tw, 21, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = engine.snowplowActive ? '#fde68a' : engine.runwaySnow >= 80 ? '#7dd3fc' : '#fcd34d';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, sp.x, sp.y + 0.5);
         ctx.restore();
       }
     }

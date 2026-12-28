@@ -63,6 +63,8 @@ import type {
   UISnapshot,
   Vehicle,
   VehicleType,
+  WeatherMode,
+  WeatherType,
 } from './types';
 
 function normalizeAngle(a: number): number {
@@ -96,6 +98,16 @@ export class GameEngine {
   public simSpeed: SimSpeed = 1;
   public timeMode: TimeMode = 'auto';
   public timeOfDay = 0.24;
+  public weather: WeatherType = 'clear';
+  public weatherMode: WeatherMode = 'auto';
+  public runwaySnow = 0; // 0..100
+  public snowplowActive = false;
+  public snowplowProgress = 0; // 0..1
+  private snowplowStartSnow = 0;
+  private weatherTimer = 60;
+  private snowWarn50 = false;
+  private snowWarn80 = false;
+  private plowSprayTimer = 0;
   public crewSpeedLevel = 1;
   public towerAssistantUnlocked = false;
   public towerAssistantEnabled = false;
@@ -150,6 +162,21 @@ export class GameEngine {
       }
     }
     this.loadAirportState(this.currentAirportId);
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      const w = qs.get('weather') as WeatherType | null;
+      if (w && (['clear', 'cloudy', 'rain', 'snow', 'sandstorm'] as WeatherType[]).includes(w)) {
+        this.weatherMode = w;
+        this.weather = w;
+        if (w === 'snow') {
+          const sParam = qs.get('snow');
+          const parsed = sParam !== null ? Number(sParam) : NaN;
+          this.runwaySnow = Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 68;
+          this.snowWarn50 = this.runwaySnow >= 50;
+          this.snowWarn80 = this.runwaySnow >= 80;
+        }
+      }
+    }
     this.spawnInitialTraffic();
   }
 
@@ -263,6 +290,22 @@ export class GameEngine {
     this.selectedStandId = null;
     this.passengersInTerminal = Math.max(24, this.stands.filter((s) => s.unlocked).length * 22);
     this.paxIncomeTimer = 6.5;
+    this.runwaySnow = 0;
+    this.snowplowActive = false;
+    this.snowplowProgress = 0;
+    this.snowplowStartSnow = 0;
+    this.snowWarn50 = false;
+    this.snowWarn80 = false;
+    this.plowSprayTimer = 0;
+    this.weatherTimer = 55;
+    if (this.weatherMode === 'auto') {
+      this.weather = 'clear';
+    } else if (!(this.weatherMode in cfg.weatherWeights)) {
+      this.weatherMode = 'auto';
+      this.weather = 'clear';
+    } else {
+      this.weather = this.weatherMode;
+    }
     this.airportVersion++;
   }
 
@@ -303,6 +346,7 @@ export class GameEngine {
     this.towerAssistantUnlocked = Boolean(save.towerAssistantUnlocked);
     this.towerAssistantEnabled = Boolean(save.towerAssistantEnabled);
     this.timeMode = save.timeMode ?? 'auto';
+    this.weatherMode = save.weatherMode ?? 'auto';
     soundEngine.muted = Boolean(save.muted);
 
     if (save.version === 2) {
@@ -354,6 +398,7 @@ export class GameEngine {
       towerAssistantUnlocked: this.towerAssistantUnlocked,
       towerAssistantEnabled: this.towerAssistantEnabled,
       timeMode: this.timeMode,
+      weatherMode: this.weatherMode,
       muted: soundEngine.muted,
     };
     writeSave(data);
@@ -371,6 +416,8 @@ export class GameEngine {
     this.crewSpeedLevel = 1;
     this.towerAssistantUnlocked = false;
     this.towerAssistantEnabled = false;
+    this.weatherMode = 'auto';
+    this.weather = 'clear';
     this.unlockedAirlines = ['OS', 'LH'];
     this.airlineLoyalty = { OS: 0, LH: 0 };
     this.airlineContracts = {};
@@ -543,7 +590,7 @@ export class GameEngine {
     }
   }
 
-  public isLandingRunwayOccupied(): { occupied: boolean; owner: Flight | null } {
+  public isLandingRunwayOccupied(): { occupied: boolean; owner: Flight | null; label: string | null } {
     const cfg = this.getAirportConfig();
     const owner =
       this.flights.find((f) =>
@@ -551,10 +598,13 @@ export class GameEngine {
           ? f.state === 'LANDING'
           : f.state === 'LANDING' || f.state === 'TAKEOFF'
       ) ?? null;
-    return { occupied: owner !== null, owner };
+    if (owner) return { occupied: true, owner, label: owner.flightNumber };
+    if (this.snowplowActive) return { occupied: true, owner: null, label: 'PLOWS' };
+    if (this.runwaySnow >= 80) return { occupied: true, owner: null, label: 'SNOW' };
+    return { occupied: false, owner: null, label: null };
   }
 
-  public isTakeoffRunwayOccupied(): { occupied: boolean; owner: Flight | null } {
+  public isTakeoffRunwayOccupied(): { occupied: boolean; owner: Flight | null; label: string | null } {
     const cfg = this.getAirportConfig();
     const owner =
       this.flights.find((f) =>
@@ -562,10 +612,13 @@ export class GameEngine {
           ? f.state === 'TAKEOFF'
           : f.state === 'LANDING' || f.state === 'TAKEOFF'
       ) ?? null;
-    return { occupied: owner !== null, owner };
+    if (owner) return { occupied: true, owner, label: owner.flightNumber };
+    if (this.snowplowActive) return { occupied: true, owner: null, label: 'PLOWS' };
+    if (this.runwaySnow >= 80) return { occupied: true, owner: null, label: 'SNOW' };
+    return { occupied: false, owner: null, label: null };
   }
 
-  public isRunwayOccupied(): { occupied: boolean; owner: Flight | null } {
+  public isRunwayOccupied(): { occupied: boolean; owner: Flight | null; label: string | null } {
     return this.isLandingRunwayOccupied();
   }
 
@@ -625,6 +678,7 @@ export class GameEngine {
     }
 
     this.updateSpawner(dt);
+    this.updateWeather(dt);
     this.updateFlights(dt);
     this.updateVehicles(dt);
     this.updatePassengers(dt);
@@ -698,6 +752,12 @@ export class GameEngine {
       simSpeed: this.simSpeed,
       timeMode: this.timeMode,
       timeOfDay: this.getEffectiveTimeOfDay(),
+      weather: this.weather,
+      weatherMode: this.weatherMode,
+      runwaySnow: Math.round(this.runwaySnow),
+      runwaySnowClosed: this.runwaySnow >= 80,
+      snowplowActive: this.snowplowActive,
+      snowplowProgress: this.snowplowProgress,
       muted: soundEngine.muted,
       currentAirportId: this.currentAirportId,
       airportName: cfg.name,
@@ -708,11 +768,11 @@ export class GameEngine {
       landingRwyLabel: cfg.landingRwyLabel,
       takeoffRwyLabel: cfg.takeoffRwyLabel,
       landingRwyBusy: lRwy.occupied,
-      landingRwyOwnerLabel: lRwy.owner ? lRwy.owner.flightNumber : null,
+      landingRwyOwnerLabel: lRwy.label,
       takeoffRwyBusy: tRwy.occupied,
-      takeoffRwyOwnerLabel: tRwy.owner ? tRwy.owner.flightNumber : null,
+      takeoffRwyOwnerLabel: tRwy.label,
       runwayOccupied: lRwy.occupied,
-      runwayOwnerLabel: lRwy.owner ? lRwy.owner.flightNumber : null,
+      runwayOwnerLabel: lRwy.label,
       passengersInTerminal: Math.round(this.passengersInTerminal),
       passengerCapacity: this.getPassengerCapacity(),
       comfortPct: this.getComfortPct(),
@@ -1370,6 +1430,9 @@ export class GameEngine {
       this.towerTimer += dt;
       if (this.towerTimer >= 1.1) {
         this.towerTimer = 0;
+        if (!this.snowplowActive && this.runwaySnow >= 60) {
+          this.dispatchSnowplows(true);
+        }
         if (!this.isTakeoffRunwayOccupied().occupied) {
           const hold = this.flights.find((f) => f.state === 'HOLD_SHORT' && !f.runwayClearTakeoff);
           if (hold) this.clearTakeoff(hold.id, true);
@@ -1566,10 +1629,154 @@ export class GameEngine {
     }
   }
 
+  private updateWeather(dt: number): void {
+    const cfg = this.getAirportConfig();
+    if (this.weatherMode === 'auto') {
+      this.weatherTimer -= dt;
+      if (this.weatherTimer <= 0) {
+        const entries = Object.entries(cfg.weatherWeights) as Array<[WeatherType, number]>;
+        const others = entries.filter(([w]) => w !== this.weather);
+        const pool = others.length > 0 ? others : entries;
+        const total = pool.reduce((acc, [, weight]) => acc + (weight ?? 0), 0);
+        let pick = Math.random() * Math.max(1, total);
+        let next: WeatherType = this.weather;
+        for (const [w, weight] of pool) {
+          pick -= weight ?? 0;
+          if (pick <= 0) {
+            next = w;
+            break;
+          }
+        }
+        this.weather = next;
+        this.weatherTimer = 65 + Math.random() * 40;
+        if (next === 'snow') {
+          this.pushToast(`Snowfall starting at ${cfg.shortName} — monitor runway snow!`, 'warn');
+        } else if (next === 'rain') {
+          this.pushToast(`Light rain moving across ${cfg.shortName}.`, 'info');
+        } else if (next === 'sandstorm') {
+          this.pushToast(`Sandstorm haze approaching ${cfg.shortName}!`, 'warn');
+        } else if (next === 'clear') {
+          this.pushToast(`Skies clearing at ${cfg.shortName}.`, 'success');
+        }
+      }
+    }
+
+    if (this.snowplowActive) {
+      this.snowplowProgress = Math.min(1, this.snowplowProgress + dt / 8.5);
+      this.runwaySnow = Math.max(0, this.snowplowStartSnow * (1 - this.snowplowProgress));
+
+      this.plowSprayTimer -= dt;
+      if (this.plowSprayTimer <= 0) {
+        this.plowSprayTimer = 0.16;
+        const rwys = cfg.runwayConfig === 'single' ? [cfg.landingRwy] : [cfg.landingRwy, cfg.takeoffRwy];
+        for (const r of rwys) {
+          const px = r.startX + (r.endX - r.startX) * this.snowplowProgress;
+          const py = r.startY + (r.endY - r.startY) * this.snowplowProgress;
+          this.particles.push({
+            x: px - 0.35 + (Math.random() - 0.5) * 0.4,
+            y: py + (Math.random() - 0.5) * 1.1,
+            z: 0.18,
+            vx: -0.6 - Math.random() * 0.5,
+            vy: (Math.random() - 0.5) * 1.1,
+            vz: 0.45 + Math.random() * 0.4,
+            radius: 0.24 + Math.random() * 0.14,
+            age: 0,
+            maxAge: 0.9 + Math.random() * 0.35,
+          });
+        }
+      }
+
+      if (this.snowplowProgress >= 1) {
+        this.snowplowActive = false;
+        this.snowplowProgress = 0;
+        this.runwaySnow = 0;
+        this.snowWarn50 = false;
+        this.snowWarn80 = false;
+        soundEngine.playAtcClear();
+        this.pushToast('Runway cleared of snow — flight ops resumed!', 'success');
+        this.markDirty();
+      }
+    } else if (this.weather === 'snow') {
+      this.runwaySnow = Math.min(100, this.runwaySnow + dt * 1.45);
+      if (this.runwaySnow >= 50 && !this.snowWarn50) {
+        this.snowWarn50 = true;
+        soundEngine.playWarn();
+        this.pushToast(`Runway snow at 50% — dispatch Snowplows soon!`, 'warn');
+      }
+      if (this.runwaySnow >= 80 && !this.snowWarn80) {
+        this.snowWarn80 = true;
+        soundEngine.playWarn();
+        this.pushToast(`Runway snowbound (${Math.round(this.runwaySnow)}%) — ops paused until cleared!`, 'warn');
+      }
+    } else {
+      this.runwaySnow = Math.max(0, this.runwaySnow - dt * 0.55);
+      if (this.runwaySnow < 40) this.snowWarn50 = false;
+      if (this.runwaySnow < 70) this.snowWarn80 = false;
+    }
+  }
+
+  public dispatchSnowplows(silent = false): boolean {
+    const cfg = this.getAirportConfig();
+    if (this.snowplowActive || this.runwaySnow < 10) return false;
+    const activeRwyFlight = this.flights.find((f) => f.state === 'LANDING' || f.state === 'TAKEOFF');
+    if (activeRwyFlight) {
+      if (!silent) {
+        soundEngine.playWarn();
+        this.pushToast('Wait for active aircraft to vacate the runway before sending Snowplows!', 'warn');
+        this.markDirty();
+      }
+      return false;
+    }
+    this.snowplowActive = true;
+    this.snowplowProgress = 0;
+    this.snowplowStartSnow = this.runwaySnow;
+    this.plowSprayTimer = 0;
+    if (!silent) {
+      soundEngine.playDispatch();
+      this.pushToast(
+        `Snowplows dispatched to clear RWY ${cfg.landingRwyLabel}${cfg.runwayConfig !== 'single' ? ` & ${cfg.takeoffRwyLabel}` : ''}!`,
+        'info'
+      );
+    }
+    this.markDirty();
+    return true;
+  }
+
+  public setWeatherMode(mode: WeatherMode): void {
+    this.weatherMode = mode;
+    if (mode !== 'auto') {
+      this.weather = mode;
+      if (mode === 'snow' && this.runwaySnow < 28) {
+        this.runwaySnow = 28;
+      }
+    } else {
+      this.weatherTimer = 45;
+    }
+    soundEngine.playClick();
+    this.saveGame();
+    this.markDirty();
+  }
+
   public clearLanding(flightId: string, silent = false): boolean {
     const cfg = this.getAirportConfig();
     const f = this.flights.find((item) => item.id === flightId);
     if (!f || f.state !== 'APPROACHING') return false;
+    if (this.snowplowActive) {
+      if (!silent) {
+        soundEngine.playWarn();
+        this.pushToast('Snowplows are clearing the runway — wait a moment!', 'warn');
+        this.markDirty();
+      }
+      return false;
+    }
+    if (this.runwaySnow >= 80) {
+      if (!silent) {
+        soundEngine.playWarn();
+        this.pushToast(`Runway snowbound (${Math.round(this.runwaySnow)}%) — dispatch Snowplows to clear it!`, 'warn');
+        this.markDirty();
+      }
+      return false;
+    }
     const { occupied, owner } = this.isLandingRunwayOccupied();
     if (occupied && owner?.id !== f.id) {
       if (!silent) {
@@ -1694,6 +1901,22 @@ export class GameEngine {
     const cfg = this.getAirportConfig();
     const f = this.flights.find((item) => item.id === flightId);
     if (!f || f.state !== 'HOLD_SHORT') return false;
+    if (this.snowplowActive) {
+      if (!silent) {
+        soundEngine.playWarn();
+        this.pushToast('Snowplows are clearing the runway — wait a moment!', 'warn');
+        this.markDirty();
+      }
+      return false;
+    }
+    if (this.runwaySnow >= 80) {
+      if (!silent) {
+        soundEngine.playWarn();
+        this.pushToast(`Runway snowbound (${Math.round(this.runwaySnow)}%) — dispatch Snowplows to clear it!`, 'warn');
+        this.markDirty();
+      }
+      return false;
+    }
     const { occupied, owner } = this.isTakeoffRunwayOccupied();
     if (occupied && owner?.id !== f.id) {
       if (!silent) {

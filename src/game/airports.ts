@@ -66,6 +66,7 @@ export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
     apronEntries: [16.0, 25.0, 33.8],
     serviceRoadY: 7.45,
     touchdownX: 11.0,
+    weatherWeights: { clear: 45, cloudy: 18, rain: 15, snow: 22 },
     terminals: [
       {
         id: 'T1',
@@ -116,6 +117,7 @@ export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
     apronEntries: [15.6, 24.5, 32.8],
     serviceRoadY: 7.45,
     touchdownX: 10.5,
+    weatherWeights: { clear: 38, cloudy: 12, snow: 50 },
     preferredSizes: ['XS', 'S', 'M'],
     terminals: [
       {
@@ -167,6 +169,7 @@ export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
     apronEntries: [14.3, 25.5, 34.0, 37.4],
     serviceRoadY: 7.45,
     touchdownX: 11.5,
+    weatherWeights: { clear: 35, cloudy: 18, rain: 17, snow: 30 },
     terminals: [
       {
         id: 'T1',
@@ -232,6 +235,7 @@ export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
     apronEntries: [14.3, 26.0, 34.4, 37.4],
     serviceRoadY: 7.45,
     touchdownX: 11.5,
+    weatherWeights: { clear: 35, cloudy: 23, rain: 30, snow: 12 },
     terminals: [
       {
         id: 'T1',
@@ -297,6 +301,7 @@ export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
     apronEntries: [14.6, 25.5, 34.4, 37.6],
     serviceRoadY: 7.45,
     touchdownX: 11.5,
+    weatherWeights: { clear: 38, cloudy: 18, rain: 17, snow: 27 },
     terminals: [
       {
         id: 'T1',
@@ -375,6 +380,7 @@ export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
     apronEntries: [14.8, 26.2, 34.8, 38.0],
     serviceRoadY: 7.45,
     touchdownX: 11.5,
+    weatherWeights: { clear: 72, cloudy: 8, sandstorm: 20 },
     terminals: [
       {
         id: 'T1',
