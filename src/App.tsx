@@ -23,6 +23,12 @@ export const App: React.FC = () => {
   const [controlsOpen, setControlsOpen] = useState(false);
 
   useEffect(() => {
+    if (snap) {
+      document.title = `Tarmac & Tower — ${snap.airportShortName} (${snap.currentAirportId})`;
+    }
+  }, [snap?.currentAirportId, snap?.airportShortName]);
+
+  useEffect(() => {
     const glCanvas = glCanvasRef.current;
     const overlayCanvas = overlayCanvasRef.current;
     if (!glCanvas || !overlayCanvas) return;

@@ -46,50 +46,50 @@ const ATMOSPHERE_KEYFRAMES: AtmosphereKeyframe[] = [
     t: 0.0,
     night: 0.28,
     dusk: 0.72,
-    sunInt: 0.95,
-    hemiInt: 0.62,
+    sunInt: 0.92,
+    hemiInt: 0.74,
     sunColor: new THREE.Color('#ffba86'),
-    sunPos: new THREE.Vector3(28, 12, 22),
+    sunPos: new THREE.Vector3(24, 18, 22),
     hemiSky: new THREE.Color('#fcd5b4'),
   },
   {
     t: 0.12,
     night: 0.0,
     dusk: 0.0,
-    sunInt: 1.78,
-    hemiInt: 0.88,
+    sunInt: 1.56,
+    hemiInt: 1.0,
     sunColor: new THREE.Color('#fff7e6'),
-    sunPos: new THREE.Vector3(24, 24, 28),
+    sunPos: new THREE.Vector3(22, 26, 26),
     hemiSky: new THREE.Color('#dbeafe'),
   },
   {
     t: 0.28,
     night: 0.0,
     dusk: 0.0,
-    sunInt: 1.88,
-    hemiInt: 0.94,
+    sunInt: 1.62,
+    hemiInt: 1.06,
     sunColor: new THREE.Color('#fffaf0'),
-    sunPos: new THREE.Vector3(14, 28, 32),
+    sunPos: new THREE.Vector3(14, 30, 28),
     hemiSky: new THREE.Color('#e0f2fe'),
   },
   {
     t: 0.44,
     night: 0.0,
     dusk: 0.18,
-    sunInt: 1.72,
-    hemiInt: 0.84,
+    sunInt: 1.52,
+    hemiInt: 0.96,
     sunColor: new THREE.Color('#ffe5bd'),
-    sunPos: new THREE.Vector3(-6, 22, 30),
+    sunPos: new THREE.Vector3(-8, 24, 28),
     hemiSky: new THREE.Color('#fde6c8'),
   },
   {
     t: 0.58,
     night: 0.14,
     dusk: 1.0,
-    sunInt: 1.32,
-    hemiInt: 0.64,
+    sunInt: 1.24,
+    hemiInt: 0.78,
     sunColor: new THREE.Color('#ffa45e'),
-    sunPos: new THREE.Vector3(-22, 13, 24),
+    sunPos: new THREE.Vector3(-22, 18, 22),
     hemiSky: new THREE.Color('#fdba74'),
   },
   {
@@ -97,9 +97,9 @@ const ATMOSPHERE_KEYFRAMES: AtmosphereKeyframe[] = [
     night: 0.72,
     dusk: 0.45,
     sunInt: 0.55,
-    hemiInt: 0.48,
+    hemiInt: 0.54,
     sunColor: new THREE.Color('#8fb4e8'),
-    sunPos: new THREE.Vector3(-18, 16, 20),
+    sunPos: new THREE.Vector3(-18, 18, 20),
     hemiSky: new THREE.Color('#64748b'),
   },
   {
@@ -107,7 +107,7 @@ const ATMOSPHERE_KEYFRAMES: AtmosphereKeyframe[] = [
     night: 0.92,
     dusk: 0.0,
     sunInt: 0.36,
-    hemiInt: 0.42,
+    hemiInt: 0.46,
     sunColor: new THREE.Color('#93c5fd'),
     sunPos: new THREE.Vector3(-10, 22, 18),
     hemiSky: new THREE.Color('#334155'),
@@ -117,19 +117,19 @@ const ATMOSPHERE_KEYFRAMES: AtmosphereKeyframe[] = [
     night: 0.72,
     dusk: 0.35,
     sunInt: 0.48,
-    hemiInt: 0.48,
+    hemiInt: 0.52,
     sunColor: new THREE.Color('#a5b4fc'),
-    sunPos: new THREE.Vector3(20, 14, 18),
+    sunPos: new THREE.Vector3(20, 18, 18),
     hemiSky: new THREE.Color('#6366f1'),
   },
   {
     t: 1.0,
     night: 0.28,
     dusk: 0.72,
-    sunInt: 0.95,
-    hemiInt: 0.62,
+    sunInt: 0.92,
+    hemiInt: 0.74,
     sunColor: new THREE.Color('#ffba86'),
-    sunPos: new THREE.Vector3(28, 12, 22),
+    sunPos: new THREE.Vector3(24, 18, 22),
     hemiSky: new THREE.Color('#fcd5b4'),
   },
 ];
@@ -349,6 +349,17 @@ export class ThreeSceneRenderer {
     len: number;
   }> = [];
 
+  // Shadow frustum & procedural PMREM sky reflections
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private shadowMapSize = 2048;
+  private lastShadowExtent = 25;
+  private tmpCamFwd = new THREE.Vector3();
+  private tmpFocus = new THREE.Vector3(20, 0, 14);
+  private tmpSunDir = new THREE.Vector3();
+  private tmpLightRight = new THREE.Vector3();
+  private tmpLightUp = new THREE.Vector3();
+  private tmpWorldUp = new THREE.Vector3(0, 1, 0);
+
   constructor(canvas: HTMLCanvasElement, engine: GameEngine) {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -366,23 +377,30 @@ export class ThreeSceneRenderer {
     this.fog = new THREE.Fog('#c8e2f4', 56, 148);
     this.scene.fog = this.fog;
 
+    // Procedural PMREM sky environment map for realistic aluminum/paint/glass reflections
+    this.buildEnvironmentMap();
+
     this.camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.5, 240);
 
-    this.hemiLight = new THREE.HemisphereLight('#d6ecff', '#5d8a4b', 0.9);
+    this.hemiLight = new THREE.HemisphereLight('#d6ecff', '#6b8f5e', 1.06);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#fff8eb', 1.85);
-    this.sunLight.position.set(14, 28, 32);
+    this.shadowMapSize =
+      this.renderer.capabilities.maxTextureSize >= 4096 && window.innerWidth >= 820 ? 4096 : 2048;
+    this.sunLight = new THREE.DirectionalLight('#fff8eb', 1.62);
+    this.sunLight.position.set(14, 30, 28);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
-    this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 100;
-    const d = 30;
+    this.sunLight.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 105;
+    const d = 24;
+    this.lastShadowExtent = d;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.00012;
+    this.sunLight.shadow.normalBias = 0.026;
     this.sunLight.target.position.set(20, 0, 14);
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
@@ -396,6 +414,45 @@ export class ThreeSceneRenderer {
 
     this.scene.add(this.airportGroup);
     this.rebuildAirport(engine);
+  }
+
+  private buildEnvironmentMap(): void {
+    const W = 256;
+    const H = 128;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+
+    // Smooth daylight sky -> bright horizon -> warm tarmac bounce gradient
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0.0, '#4f86c6');
+    g.addColorStop(0.32, '#9ec9ed');
+    g.addColorStop(0.49, '#f1f5f9');
+    g.addColorStop(0.54, '#c7c1b4');
+    g.addColorStop(0.75, '#8e968f');
+    g.addColorStop(1.0, '#5f6861');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle soft sun lobe for crisp fuselage/window specular highlights
+    const sunGrad = ctx.createRadialGradient(W * 0.62, H * 0.24, 2, W * 0.62, H * 0.24, 34);
+    sunGrad.addColorStop(0.0, 'rgba(255, 250, 232, 0.95)');
+    sunGrad.addColorStop(0.4, 'rgba(255, 244, 214, 0.4)');
+    sunGrad.addColorStop(1.0, 'rgba(255, 244, 214, 0.0)');
+    ctx.fillStyle = sunGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    const eqTex = new THREE.CanvasTexture(c);
+    eqTex.mapping = THREE.EquirectangularReflectionMapping;
+    eqTex.colorSpace = THREE.SRGBColorSpace;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    pmrem.compileEquirectangularShader();
+    this.envRT = pmrem.fromEquirectangular(eqTex);
+    this.scene.environment = this.envRT.texture;
+    eqTex.dispose();
+    pmrem.dispose();
   }
 
   public resize(width: number, height: number): void {
@@ -2903,7 +2960,50 @@ export class ThreeSceneRenderer {
     this.hemiLight.groundColor.copy(this.atmoOut.hemiGround);
     this.sunLight.intensity = this.atmoOut.sunInt * (1 - this.wCloudy * 0.25 - this.wRain * 0.42 - this.wSnow * 0.34 - this.wSand * 0.32);
     this.sunLight.color.copy(this.atmoOut.sunColor);
-    this.sunLight.position.copy(this.atmoOut.sunPos);
+
+    // Modulate procedural sky environment reflections smoothly with time & weather
+    const envTarget = Math.max(0.2, (0.68 - stormAmt * 0.26 - this.wCloudy * 0.12) * (1 - night * 0.72));
+    this.scene.environmentIntensity = envTarget;
+
+    // Camera-tracking, texel-snapped shadow frustum (razor sharp close-ups + zero pan shimmer!)
+    this.camera.getWorldDirection(this.tmpCamFwd);
+    const hitT = this.tmpCamFwd.y < -0.08 ? -this.camera.position.y / this.tmpCamFwd.y : 28;
+    const fx = clamp(this.camera.position.x + this.tmpCamFwd.x * hitT, 2, 38);
+    const fz = clamp(this.camera.position.z + this.tmpCamFwd.z * hitT, 2, 24);
+    this.tmpFocus.set(fx, 0, fz);
+    const camDist = this.camera.position.distanceTo(this.tmpFocus);
+    const shadowExtent = clamp(camDist * 0.62, 8.0, 26.0);
+    if (Math.abs(shadowExtent - this.lastShadowExtent) > 0.25) {
+      this.lastShadowExtent = shadowExtent;
+      const sc = this.sunLight.shadow.camera;
+      sc.left = -shadowExtent;
+      sc.right = shadowExtent;
+      sc.top = shadowExtent;
+      sc.bottom = -shadowExtent;
+      sc.updateProjectionMatrix();
+    }
+
+    // Normalized elevated sun direction (never grazing flat into shadow acne!)
+    this.tmpSunDir.copy(this.atmoOut.sunPos).normalize();
+    if (this.tmpSunDir.y < 0.42) {
+      this.tmpSunDir.y = 0.42;
+      this.tmpSunDir.normalize();
+    }
+    // Snap focus target to exact shadow-map texel grid in light space
+    this.tmpLightRight.crossVectors(this.tmpWorldUp, this.tmpSunDir).normalize();
+    this.tmpLightUp.crossVectors(this.tmpSunDir, this.tmpLightRight).normalize();
+    const texelWorld = (this.lastShadowExtent * 2) / this.shadowMapSize;
+    const lx = Math.round(this.tmpFocus.dot(this.tmpLightRight) / texelWorld) * texelWorld;
+    const ly = Math.round(this.tmpFocus.dot(this.tmpLightUp) / texelWorld) * texelWorld;
+    const lz = this.tmpFocus.dot(this.tmpSunDir);
+    this.tmpFocus
+      .set(0, 0, 0)
+      .addScaledVector(this.tmpLightRight, lx)
+      .addScaledVector(this.tmpLightUp, ly)
+      .addScaledVector(this.tmpSunDir, lz);
+    this.sunLight.target.position.copy(this.tmpFocus);
+    this.sunLight.position.copy(this.tmpFocus).addScaledVector(this.tmpSunDir, 52);
+    this.sunLight.target.updateMatrixWorld();
 
     const glow = Math.max(
       smoothstep(0.08, 0.85, night) * 1.15,
@@ -3563,6 +3663,10 @@ export class ThreeSceneRenderer {
   }
 
   public dispose(): void {
+    if (this.envRT) {
+      this.envRT.dispose();
+      this.envRT = null;
+    }
     this.renderer.dispose();
   }
 }

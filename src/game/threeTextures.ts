@@ -666,8 +666,8 @@ export function getFuselageLiveryTextures(
     }
 
     // 3. Subtle skin panel frame seams
-    c.strokeStyle = iata === 'D0' ? 'rgba(120, 53, 15, 0.14)' : 'rgba(15, 23, 42, 0.08)';
-    c.lineWidth = 1.2;
+    c.strokeStyle = iata === 'D0' ? 'rgba(120, 53, 15, 0.1)' : 'rgba(15, 23, 42, 0.055)';
+    c.lineWidth = 1.0;
     for (let px = 120; px < 940; px += 74) {
       c.beginPath();
       c.moveTo(px, 0);
@@ -830,47 +830,47 @@ export function getFuselageLiveryTextures(
       }
     }
 
-    // 7. Multi-pane cockpit windshield wrapped around the upper nose contour
+    // 7. Seamless wrap-around 6-pane cockpit windshield (close to spine = no white forehead gap!)
     const isA350 = spec.id === 'a359';
     if (isA350) {
       // Iconic Airbus A350 black "raccoon mask" wrap-around visor
       c.fillStyle = '#0f172a';
       c.beginPath();
-      c.moveTo(896, 22);
-      c.quadraticCurveTo(916, 48, 898, 84);
-      c.lineTo(848, 84);
-      c.quadraticCurveTo(862, 50, 866, 22);
+      c.moveTo(918, 3);
+      c.quadraticCurveTo(926, 40, 902, 72);
+      c.lineTo(840, 72);
+      c.quadraticCurveTo(852, 42, 868, 3);
       c.closePath();
       c.fill();
     }
 
     const panes: Array<Array<[number, number]>> = [
-      // Front main windshield pane (closest to nose top)
+      // Front main windshield pane (hugs spine at y=5 leaving only a thin center pillar)
       [
-        [878, 24],
-        [902, 32],
-        [898, 56],
-        [870, 54],
+        [884, 5],
+        [916, 14],
+        [908, 42],
+        [878, 38],
       ],
       // First Officer / Captain side-forward pane
       [
-        [868, 58],
-        [896, 60],
-        [888, 80],
-        [860, 79],
+        [874, 42],
+        [904, 45],
+        [896, 68],
+        [866, 66],
       ],
-      // Rear cockpit sliding window
+      // Rear cockpit sliding side window
       [
-        [854, 60],
-        [864, 60],
-        [857, 80],
-        [844, 78],
+        [854, 44],
+        [864, 45],
+        [858, 67],
+        [844, 65],
       ],
     ];
     for (const poly of panes) {
-      c.fillStyle = '#0b1220';
-      c.strokeStyle = isA350 ? '#1e293b' : '#94a3b8';
-      c.lineWidth = 1.8;
+      c.fillStyle = '#0a1220';
+      c.strokeStyle = isA350 ? '#1e293b' : '#cbd5e1';
+      c.lineWidth = 1.6;
       c.beginPath();
       c.moveTo(poly[0][0], poly[0][1]);
       for (let i = 1; i < poly.length; i++) c.lineTo(poly[i][0], poly[i][1]);
@@ -878,8 +878,8 @@ export function getFuselageLiveryTextures(
       c.fill();
       c.stroke();
 
-      // Subtle glossy sky tint across glass
-      c.fillStyle = 'rgba(186, 230, 253, 0.22)';
+      // Subtle glossy sky tint across upper glass
+      c.fillStyle = 'rgba(186, 230, 253, 0.28)';
       c.beginPath();
       c.moveTo(poly[0][0] + 2, poly[0][1] + 2);
       c.lineTo(poly[1][0] - 2, poly[1][1] + 2);
@@ -889,7 +889,7 @@ export function getFuselageLiveryTextures(
       c.fill();
 
       // Soft cockpit instrument glow at night
-      e.fillStyle = 'rgba(125, 211, 252, 0.42)';
+      e.fillStyle = 'rgba(125, 211, 252, 0.45)';
       e.beginPath();
       e.moveTo(poly[0][0] + 2, poly[0][1] + 2);
       for (let i = 1; i < poly.length; i++) e.lineTo(poly[i][0], poly[i][1]);
@@ -948,4 +948,297 @@ export function getFuselageLiveryTextures(
   const set = { map, emissiveMap };
   fuselageCache.set(key, set);
   return set;
+}
+
+const wingTexCache = new Map<string, THREE.CanvasTexture>();
+
+/**
+ * Generates a detailed 512x512 composite wing surface texture.
+ * UV convention: u = chordFrac (0 = leading edge -> 1 = trailing edge),
+ *                v = spanFrac  (0 = root -> 1 = tip).
+ */
+export function getWingSurfaceTexture(isYellowCargo: boolean, isProp: boolean): THREE.CanvasTexture {
+  const key = `${isYellowCargo ? 'Y' : 'W'}_${isProp ? 'P' : 'J'}`;
+  const cached = wingTexCache.get(key);
+  if (cached) return cached;
+
+  const S = 512;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+
+  // Base composite skin
+  ctx.fillStyle = isYellowCargo ? '#facc15' : '#e5e9ef';
+  ctx.fillRect(0, 0, S, S);
+
+  // Subtle spanwise chord shading so wings read with rich metallic volume
+  const chordGrad = ctx.createLinearGradient(0, 0, S, 0);
+  chordGrad.addColorStop(0.0, 'rgba(255,255,255,0.22)');
+  chordGrad.addColorStop(0.28, 'rgba(255,255,255,0.06)');
+  chordGrad.addColorStop(0.68, 'rgba(15,23,42,0.06)');
+  chordGrad.addColorStop(1.0, 'rgba(15,23,42,0.14)');
+  ctx.fillStyle = chordGrad;
+  ctx.fillRect(0, 0, S, S);
+
+  // Darker center wing-box torsion panel (corogard)
+  if (!isYellowCargo) {
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.24)';
+    ctx.fillRect(S * 0.16, 0, S * 0.5, S * 0.88);
+  }
+
+  // Polished metallic silver leading-edge anti-ice slat strip (u ∈ [0, 0.13])
+  const leGrad = ctx.createLinearGradient(0, 0, S * 0.135, 0);
+  leGrad.addColorStop(0.0, '#f8fafc');
+  leGrad.addColorStop(0.55, '#cbd5e1');
+  leGrad.addColorStop(1.0, '#94a3b8');
+  ctx.fillStyle = leGrad;
+  ctx.fillRect(0, 0, S * 0.13, S);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+  ctx.fillRect(S * 0.13, 0, 2, S);
+
+  // Rib & panel seams
+  ctx.strokeStyle = isYellowCargo ? 'rgba(120, 53, 15, 0.16)' : 'rgba(15, 23, 42, 0.11)';
+  ctx.lineWidth = 1.2;
+  for (let i = 1; i < 8; i++) {
+    const vy = (S / 8) * i;
+    ctx.beginPath();
+    ctx.moveTo(0, vy);
+    ctx.lineTo(S, vy);
+    ctx.stroke();
+  }
+  for (const ux of [0.24, 0.42, 0.58]) {
+    ctx.beginPath();
+    ctx.moveTo(S * ux, 0);
+    ctx.lineTo(S * ux, S);
+    ctx.stroke();
+  }
+
+  // Spoilers, flaps & ailerons hinge lines (u = 0.68..0.96)
+  ctx.strokeStyle = isYellowCargo ? 'rgba(120, 53, 15, 0.34)' : 'rgba(15, 23, 42, 0.28)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(S * 0.68, 0);
+  ctx.lineTo(S * 0.68, S * 0.96);
+  ctx.stroke();
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(S * 0.78, 0);
+  ctx.lineTo(S * 0.78, S * 0.78);
+  ctx.stroke();
+  // Individual spoiler panel cuts
+  for (let i = 1; i <= 5; i++) {
+    const sy = S * (0.1 + i * 0.115);
+    ctx.beginPath();
+    ctx.moveTo(S * 0.68, sy);
+    ctx.lineTo(S * 0.78, sy);
+    ctx.stroke();
+  }
+  // Aileron cut line near tip
+  ctx.beginPath();
+  ctx.moveTo(S * 0.78, S * 0.78);
+  ctx.lineTo(S, S * 0.78);
+  ctx.stroke();
+  // Flap edge bevel shading
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+  ctx.fillRect(S * 0.78, 0, S * 0.22, S * 0.98);
+
+  // Overwing emergency exit walkway lines on passenger jets
+  if (!isYellowCargo && !isProp) {
+    ctx.strokeStyle = 'rgba(220, 38, 38, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(S * 0.24, S * 0.04, S * 0.4, S * 0.28);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.48)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(S * 0.22, S * 0.35);
+    ctx.lineTo(S * 0.66, S * 0.35);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Subtle dark non-slip walkway strip near root
+    ctx.fillStyle = 'rgba(51, 65, 85, 0.14)';
+    ctx.fillRect(S * 0.25, S * 0.05, S * 0.38, S * 0.07);
+  }
+
+  const tex = finalizeTexture(c, 1, 1, true);
+  tex.flipY = false;
+  wingTexCache.set(key, tex);
+  return tex;
+}
+
+let cachedFanFaceTex: THREE.CanvasTexture | null = null;
+
+/**
+ * Generates a realistic 256x256 radial turbofan face with 22 curved swept blades.
+ */
+export function getTurbofanFaceTexture(): THREE.CanvasTexture {
+  if (cachedFanFaceTex) return cachedFanFaceTex;
+  const S = 256;
+  const cx = S * 0.5;
+  const cy = S * 0.5;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+
+  // Dark metallic intake recess background
+  const bg = ctx.createRadialGradient(cx, cy, S * 0.08, cx, cy, S * 0.5);
+  bg.addColorStop(0.0, '#1e293b');
+  bg.addColorStop(0.65, '#090d16');
+  bg.addColorStop(1.0, '#020617');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, S, S);
+
+  // 22 curved wide-chord swept titanium fan blades
+  const blades = 22;
+  for (let i = 0; i < blades; i++) {
+    const a = (i / blades) * Math.PI * 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a);
+    const bladeGrad = ctx.createLinearGradient(0, -14, S * 0.44, 14);
+    bladeGrad.addColorStop(0.0, '#334155');
+    bladeGrad.addColorStop(0.55, '#64748b');
+    bladeGrad.addColorStop(1.0, '#1e293b');
+    ctx.fillStyle = bladeGrad;
+    ctx.beginPath();
+    ctx.moveTo(S * 0.08, -6);
+    ctx.quadraticCurveTo(S * 0.28, -16, S * 0.46, -4);
+    ctx.lineTo(S * 0.46, 10);
+    ctx.quadraticCurveTo(S * 0.28, 2, S * 0.08, 8);
+    ctx.closePath();
+    ctx.fill();
+    // Metallic leading-edge glint
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(S * 0.1, -6);
+    ctx.quadraticCurveTo(S * 0.28, -15, S * 0.45, -3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Dark shroud ring & metallic hub
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.arc(cx, cy, S * 0.47, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(cx, cy, S * 0.11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, S * 0.115, 0, Math.PI * 2);
+  ctx.stroke();
+
+  cachedFanFaceTex = finalizeTexture(c, 1, 1, true);
+  return cachedFanFaceTex;
+}
+
+const aircraftShadowCache = new Map<string, THREE.CanvasTexture>();
+
+/**
+ * Generates a soft feathered top-down ambient-occlusion contact shadow matching an aircraft's silhouette.
+ * Canvas +X maps to aircraft nose (+X), centered at (128, 128).
+ */
+export function createAircraftContactShadowTexture(spec: AircraftSpec): THREE.CanvasTexture {
+  const cached = aircraftShadowCache.get(spec.id);
+  if (cached) return cached;
+
+  const S = 256;
+  const cx = S * 0.5;
+  const cy = S * 0.5;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, S, S);
+
+  const isProp = spec.engine === 'turboprop';
+  const drawSilhouette = () => {
+    // Fuselage tube shadow
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, S * 0.34, S * (spec.isWidebody ? 0.068 : 0.052), 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Main swept wings
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + S * 0.08, cy);
+      ctx.lineTo(cx - S * (isProp ? 0.02 : 0.15), cy + side * S * 0.39);
+      ctx.lineTo(cx - S * (isProp ? 0.09 : 0.22), cy + side * S * 0.38);
+      ctx.lineTo(cx - S * 0.11, cy);
+      ctx.closePath();
+      ctx.fill();
+      // Horizontal stabilizer
+      ctx.beginPath();
+      ctx.moveTo(cx - S * 0.24, cy);
+      ctx.lineTo(cx - S * 0.34, cy + side * S * 0.15);
+      ctx.lineTo(cx - S * 0.38, cy + side * S * 0.14);
+      ctx.lineTo(cx - S * 0.33, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Engine nacelle blobs
+    const ezs = spec.engineCount === 4 ? [0.12, 0.23] : [0.12];
+    for (const side of [-1, 1]) {
+      for (const ez of ezs) {
+        ctx.beginPath();
+        ctx.ellipse(cx + S * (ez > 0.18 ? -0.02 : 0.04), cy + side * S * ez, S * 0.055, S * 0.032, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+
+  // Multi-pass soft feathering
+  ctx.save();
+  if (typeof ctx.filter === 'string') {
+    ctx.filter = 'blur(12px)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.52)';
+    drawSilhouette();
+    ctx.filter = 'blur(5px)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+    drawSilhouette();
+  } else {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+    drawSilhouette();
+  }
+  ctx.restore();
+
+  // Soft extra grounding core right under belly & main landing gear
+  const core = ctx.createRadialGradient(cx, cy, S * 0.02, cx, cy, S * 0.2);
+  core.addColorStop(0.0, 'rgba(15, 23, 42, 0.36)');
+  core.addColorStop(1.0, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, S, S);
+
+  const tex = finalizeTexture(c, 1, 1, true);
+  aircraftShadowCache.set(spec.id, tex);
+  return tex;
+}
+
+let cachedVehShadowTex: THREE.CanvasTexture | null = null;
+
+/**
+ * Generates a soft feathered 128x128 oval AO contact shadow for ground vehicles.
+ */
+export function getVehicleContactShadowTexture(): THREE.CanvasTexture {
+  if (cachedVehShadowTex) return cachedVehShadowTex;
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.06, S * 0.5, S * 0.5, S * 0.46);
+  grad.addColorStop(0.0, 'rgba(15, 23, 42, 0.52)');
+  grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.24)');
+  grad.addColorStop(1.0, 'rgba(15, 23, 42, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, S, S);
+  cachedVehShadowTex = finalizeTexture(c, 1, 1, true);
+  return cachedVehShadowTex;
 }

@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { AIRCRAFT_SPECS, AIRLINE_MAP } from './data';
-import { getFuselageLiveryTextures, getTailLiveryTexture } from './threeTextures';
+import {
+  createAircraftContactShadowTexture,
+  getFuselageLiveryTextures,
+  getTailLiveryTexture,
+  getTurbofanFaceTexture,
+  getVehicleContactShadowTexture,
+  getWingSurfaceTexture,
+} from './threeTextures';
 import type { AircraftSpec, Flight, Vehicle } from './types';
 
 export interface AircraftRig {
@@ -8,6 +15,8 @@ export interface AircraftRig {
   bodyGroup: THREE.Group;
   gearGroup: THREE.Group;
   props: THREE.Group[];
+  fans: THREE.Mesh[];
+  contactShadow: THREE.Mesh;
   strobeMesh: THREE.Mesh;
   beaconMesh: THREE.Mesh;
   lightCone: THREE.Mesh;
@@ -23,42 +32,6 @@ export interface VehicleRig {
   carts?: THREE.Group[];
 }
 
-function makeWingShape(rootF: number, rootB: number, tipF: number, tipB: number, halfSpan: number): THREE.Shape {
-  const s = new THREE.Shape();
-  s.moveTo(rootF, 0);
-  s.lineTo(tipF, halfSpan);
-  s.lineTo(tipB, halfSpan * 0.98);
-  s.lineTo(rootB, 0);
-  s.closePath();
-  return s;
-}
-
-/**
- * Realistic cranked Yehudi trailing-edge swept jet wing shape.
- * Shape lies in XY plane (+X = forward/nose, +Y = outward span).
- */
-function makeCrankedWingShape(
-  rootF: number,
-  rootB: number,
-  kinkSpanFrac: number,
-  kinkF: number,
-  kinkB: number,
-  tipF: number,
-  tipB: number,
-  halfSpan: number
-): THREE.Shape {
-  const ky = halfSpan * kinkSpanFrac;
-  const s = new THREE.Shape();
-  s.moveTo(rootF, 0);
-  s.lineTo(kinkF, ky);
-  s.lineTo(tipF, halfSpan);
-  s.lineTo(tipB, halfSpan * 0.99);
-  s.lineTo(kinkB, ky);
-  s.lineTo(rootB, 0);
-  s.closePath();
-  return s;
-}
-
 function wingTrailingEdgeX(
   yFrac: number,
   rootB: number,
@@ -72,6 +45,212 @@ function wingTrailingEdgeX(
   }
   const t = (yFrac - kinkSpanFrac) / (1 - kinkSpanFrac);
   return kinkB + (tipB - kinkB) * t;
+}
+
+function wingLeadingEdgeX(
+  yFrac: number,
+  rootF: number,
+  kinkSpanFrac: number,
+  kinkF: number,
+  tipF: number
+): number {
+  if (yFrac <= kinkSpanFrac) {
+    const t = yFrac / kinkSpanFrac;
+    return rootF + (kinkF - rootF) * t;
+  }
+  const t = (yFrac - kinkSpanFrac) / (1 - kinkSpanFrac);
+  return kinkF + (tipF - kinkF) * t;
+}
+
+/**
+ * Generates NACA-style closed airfoil profile coordinates in chord fraction u ∈ [0, 1]
+ * (0 = leading edge, 1 = trailing edge).
+ * Ordering: TE -> Upper Surface -> LE -> Lower Surface -> TE.
+ */
+function sampleAirfoilProfile(camber: number, thickness: number, halfSteps = 9): Array<{ u: number; y: number }> {
+  const pts: Array<{ u: number; y: number }> = [];
+  // Upper surface TE (1) -> LE (0) using cosine clustering for smooth rounded nose
+  for (let i = 0; i <= halfSteps; i++) {
+    const beta = (i / halfSteps) * Math.PI;
+    const u = 0.5 * (1 + Math.cos(beta));
+    const yt =
+      5 *
+      thickness *
+      (0.2969 * Math.sqrt(Math.max(0, u)) - 0.126 * u - 0.3516 * u * u + 0.2843 * u * u * u - 0.1015 * u * u * u * u);
+    const yc = camber * (1 - Math.pow(2 * u - 1, 2));
+    pts.push({ u, y: yc + yt });
+  }
+  // Lower surface LE (skip 0) -> TE (1)
+  for (let i = 1; i <= halfSteps; i++) {
+    const beta = (i / halfSteps) * Math.PI;
+    const u = 0.5 * (1 - Math.cos(beta));
+    const yt =
+      5 *
+      thickness *
+      (0.2969 * Math.sqrt(Math.max(0, u)) - 0.126 * u - 0.3516 * u * u + 0.2843 * u * u * u - 0.1015 * u * u * u * u);
+    const yc = camber * (1 - Math.pow(2 * u - 1, 2));
+    pts.push({ u, y: yc - yt });
+  }
+  return pts;
+}
+
+/**
+ * Builds a seamless multi-station lofted 3D cambered tapered airfoil wing (side = +1 starboard +Z, -1 port -Z).
+ * UV convention: u = chordFrac (0=LE -> 1=TE), v = spanFrac (0=root -> 1=tip).
+ */
+function buildAirfoilWingGeometry(
+  side: 1 | -1,
+  halfSpan: number,
+  rootF: number,
+  rootB: number,
+  kinkSpanFrac: number,
+  kinkF: number,
+  kinkB: number,
+  tipF: number,
+  tipB: number,
+  rootThickRatio: number,
+  tipThickRatio: number,
+  camber: number,
+  isProp: boolean
+): THREE.BufferGeometry {
+  const stations = isProp ? [0, 0.35, 0.7, 1.0] : [0, 0.1, kinkSpanFrac, 0.68, 1.0];
+  const profPts = sampleAirfoilProfile(camber, 1.0, 9); // thickness scaled per station
+  const nProf = profPts.length;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < stations.length; i++) {
+    const s = stations[i];
+    const z = side * s * halfSpan;
+    const leX = isProp
+      ? rootF + (tipF - rootF) * s
+      : wingLeadingEdgeX(s, rootF, kinkSpanFrac, kinkF, tipF);
+    const teX = isProp
+      ? rootB + (tipB - rootB) * s
+      : wingTrailingEdgeX(s, rootB, kinkSpanFrac, kinkB, tipB);
+    const chord = Math.max(0.05, leX - teX);
+    const tRatio = rootThickRatio + (tipThickRatio - rootThickRatio) * s;
+
+    for (let j = 0; j < nProf; j++) {
+      const p = profPts[j];
+      const x = leX - p.u * chord;
+      const y = p.y * tRatio * chord;
+      positions.push(x, y, z);
+      uvs.push(p.u, s);
+    }
+  }
+
+  for (let i = 0; i < stations.length - 1; i++) {
+    for (let j = 0; j < nProf - 1; j++) {
+      const a = i * nProf + j;
+      const b = (i + 1) * nProf + j;
+      const c = i * nProf + (j + 1);
+      const d = (i + 1) * nProf + (j + 1);
+      if (side === 1) {
+        // (+Z) x (+X) = +Y outward
+        indices.push(a, b, c);
+        indices.push(b, d, c);
+      } else {
+        // (+X) x (-Z) = +Y outward
+        indices.push(a, c, b);
+        indices.push(b, c, d);
+      }
+    }
+  }
+
+  // Close wingtip cleanly with a centroid fan
+  const tipBase = (stations.length - 1) * nProf;
+  const tipLe = isProp ? rootF + (tipF - rootF) : tipF;
+  const tipTe = isProp ? rootB + (tipB - rootB) : tipB;
+  const tipCenterIdx = positions.length / 3;
+  positions.push((tipLe + tipTe) * 0.5, 0, side * halfSpan);
+  uvs.push(0.5, 1.0);
+  for (let j = 0; j < nProf - 1; j++) {
+    const c0 = tipBase + j;
+    const c1 = tipBase + j + 1;
+    if (side === 1) {
+      indices.push(tipCenterIdx, c1, c0);
+    } else {
+      indices.push(tipCenterIdx, c0, c1);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a sleek symmetric tapered 3D airfoil vertical tail fin extending upward along +Y.
+ * UV convention: u = 0 (trailing) -> 1 (leading), v = 0 (root) -> 1 (tip).
+ */
+function buildSymmetricAirfoilFinGeometry(
+  finC: number,
+  finH: number,
+  finBack: number,
+  rootThick: number,
+  tipThick: number
+): THREE.BufferGeometry {
+  const stations = [
+    { v: 0.0, le: finC, te: 0, thick: rootThick },
+    { v: 0.35, le: finC * 0.72, te: finBack * 0.36, thick: rootThick * 0.78 },
+    { v: 0.72, le: finC * 0.42, te: finBack * 0.74, thick: rootThick * 0.54 },
+    { v: 1.0, le: finC * 0.18, te: finBack, thick: tipThick },
+  ];
+  const profPts = sampleAirfoilProfile(0, 1.0, 8);
+  const nProf = profPts.length;
+  const minX = finBack;
+  const maxX = finC;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < stations.length; i++) {
+    const st = stations[i];
+    const y = st.v * finH;
+    const chord = Math.max(0.05, st.le - st.te);
+    for (let j = 0; j < nProf; j++) {
+      const p = profPts[j];
+      const x = st.le - p.u * chord;
+      const z = p.y * st.thick;
+      positions.push(x, y, z);
+      uvs.push((x - minX) / Math.max(0.01, maxX - minX), st.v);
+    }
+  }
+
+  for (let i = 0; i < stations.length - 1; i++) {
+    for (let j = 0; j < nProf - 1; j++) {
+      const a = i * nProf + j;
+      const b = (i + 1) * nProf + j;
+      const c = i * nProf + (j + 1);
+      const d = (i + 1) * nProf + (j + 1);
+      // Starboard (+Z): (+X) x (+Y) = +Z outward
+      indices.push(a, c, b);
+      indices.push(b, c, d);
+    }
+  }
+
+  // Cap top edge cleanly
+  const topBase = (stations.length - 1) * nProf;
+  const topCenter = positions.length / 3;
+  positions.push((finC * 0.18 + finBack) * 0.5, finH, 0);
+  uvs.push(0.5, 1.0);
+  for (let j = 0; j < nProf - 1; j++) {
+    indices.push(topCenter, topBase + j, topBase + j + 1);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -111,30 +290,29 @@ function buildFuselageGeometry(spec: AircraftSpec, len: number, bodyR: number): 
       yBot = -bodyR * 1.06;
     }
 
-    if (t < 0.30) {
+    if (t < 0.29) {
       // Upswept tailcone: belly sweeps sharply upward while crown tapers gently
-      const u = t / 0.30;
-      const topBase = spec.isDoubleDeck ? 1.24 : 1.0;
-      const botBase = spec.isDoubleDeck ? -1.06 : -1.0;
-      const tailTopEnd = 0.50;
-      const tailBotEnd = 0.18;
+      const u = t / 0.29;
+      const topBase = spec.isDoubleDeck ? 1.22 : 1.0;
+      const botBase = spec.isDoubleDeck ? -1.04 : -1.0;
+      const tailTopEnd = 0.48;
+      const tailBotEnd = 0.17;
       yTop = bodyR * (tailTopEnd + (topBase - tailTopEnd) * Math.pow(u, 0.48));
       yBot = bodyR * (tailBotEnd + (botBase - tailBotEnd) * Math.pow(u, 0.86));
-      rz = bodyR * Math.max(0.11, 0.15 + 0.85 * Math.pow(u, 0.64));
-    } else if (t > 0.80) {
-      // Rounded slightly drooped airliner radome nose
-      const u = (t - 0.80) / 0.20;
-      const rad = Math.sqrt(Math.max(0.0004, 1 - Math.pow(u, 2.08)));
-      const droop = -0.15 * bodyR * Math.pow(u, 1.25);
-      const topBase = spec.isDoubleDeck ? 1.24 : 1.0;
-      const botBase = spec.isDoubleDeck ? -1.06 : -1.0;
+      rz = bodyR * Math.max(0.10, 0.13 + 0.87 * Math.pow(u, 0.64));
+    } else if (t > 0.77) {
+      // Sleeker aerodynamic ogive radome nose with subtle cockpit brow droop
+      const u = (t - 0.77) / 0.23;
+      const rad = Math.sqrt(Math.max(0.0004, 1 - Math.pow(u, 2.02)));
+      const droop = -0.17 * bodyR * Math.pow(u, 1.28);
+      const topBase = spec.isDoubleDeck ? 1.22 : 1.0;
+      const botBase = spec.isDoubleDeck ? -1.04 : -1.0;
       const mid0 = (topBase + botBase) * 0.5 * bodyR;
       const ry0 = (topBase - botBase) * 0.5 * bodyR;
-      // Slightly fuller cheek/brow tapering into radome
       const cy = mid0 + droop;
       yTop = cy + ry0 * rad;
       yBot = cy - ry0 * rad;
-      rz = bodyR * Math.max(0.02, rad);
+      rz = bodyR * Math.max(0.018, rad);
     }
 
     // Smoothly lofted Boeing 747-8 upper-deck hump (keeps belly flat!)
@@ -255,39 +433,54 @@ export function createAircraftModel(f: Flight): AircraftRig {
   const group = new THREE.Group();
   group.rotation.order = 'YXZ';
 
-  // Selection ring resting flat on ground (outside bodyGroup pitch)
+  // Slimmer, realistic selection ring resting flat on ground
   const selRing = new THREE.Mesh(
-    new THREE.RingGeometry(spec.length * 0.84, spec.length * 0.91, 44),
+    new THREE.RingGeometry(spec.length * 0.88, spec.length * 0.915, 52),
     new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.42,
       side: THREE.DoubleSide,
     })
   );
   selRing.rotation.x = -Math.PI / 2;
-  selRing.position.y = 0.04;
+  selRing.position.y = 0.042;
   selRing.visible = false;
   group.add(selRing);
 
   const bodyGroup = new THREE.Group();
   group.add(bodyGroup);
 
-  // Sleek realistic airliner proportions (longer fuselage & higher-aspect-ratio wings)
-  const len = spec.length * 1.32;
+  // Sleek realistic airliner proportions (longer fineness ratio ~9.5:1 - 10.5:1!)
+  const len = spec.length * 1.42;
   const halfLen = len * 0.5;
-  const halfSpan = spec.wingSpan * 0.72;
+  const halfSpan = spec.wingSpan * 0.74;
   const bodyR = spec.isDoubleDeck
-    ? 0.275
+    ? 0.258
     : spec.isWidebody
-      ? 0.235
+      ? 0.218
       : spec.size === 'M'
-        ? 0.176
+        ? 0.162
         : spec.size === 'XS'
-          ? 0.118
-          : 0.142;
-  const gearH = spec.isWidebody ? 0.24 : spec.size === 'M' ? 0.19 : 0.16;
+          ? 0.112
+          : 0.134;
+  const gearH = spec.isWidebody ? 0.22 : spec.size === 'M' ? 0.175 : 0.15;
   const fusY = bodyR + gearH;
+
+  // Soft feathered top-down ambient-occlusion ground contact shadow
+  const shadowGeo = new THREE.PlaneGeometry(len * 1.18, halfSpan * 2.24);
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: createAircraftContactShadowTexture(spec),
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.set(0, 0.036, 0);
+  group.add(contactShadow);
 
   // High-res painted airline fuselage livery + emissive individual cabin windows
   const livery = getFuselageLiveryTextures(airline.iata, spec, Boolean(f.isCargo));
@@ -296,14 +489,17 @@ export function createAircraftModel(f: Flight): AircraftRig {
     emissive: new THREE.Color('#ffe8a3'),
     emissiveMap: livery.emissiveMap,
     emissiveIntensity: 0,
-    roughness: 0.24,
-    metalness: 0.16,
+    roughness: 0.22,
+    metalness: 0.18,
+    envMapIntensity: 0.95,
   });
 
+  const wingTex = getWingSurfaceTexture(airline.iata === 'D0', isProp);
   const wingMat = new THREE.MeshStandardMaterial({
-    color: airline.iata === 'D0' ? '#facc15' : '#e5e7eb',
-    roughness: 0.3,
-    metalness: 0.26,
+    map: wingTex,
+    roughness: 0.28,
+    metalness: 0.28,
+    envMapIntensity: 0.9,
   });
   const bellyFairingColor =
     airline.iata === 'OS'
@@ -352,38 +548,26 @@ export function createAircraftModel(f: Flight): AircraftRig {
   apuCone.position.set(-halfLen - bodyR * 0.18, fusY + bodyR * 0.33, 0);
   bodyGroup.add(apuCone);
 
-  // Subtle sculpted wing-root belly fairing on low-wing jets
-  const wingY = isProp ? fusY + bodyR * 0.72 : fusY - bodyR * 0.44;
+  // Sleek elongated wing-root karman fairing on low-wing jets
+  const wingY = isProp ? fusY + bodyR * 0.72 : fusY - bodyR * 0.42;
   if (!isProp) {
-    const fairing = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), fairingMat);
-    fairing.scale.set(len * 0.21, bodyR * 0.58, bodyR * (spec.isWidebody ? 1.18 : 1.08));
-    fairing.position.set(-len * 0.02, fusY - bodyR * 0.62, 0);
+    const fairing = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), fairingMat);
+    fairing.scale.set(len * 0.22, bodyR * 0.44, bodyR * (spec.isWidebody ? 1.12 : 1.04));
+    fairing.position.set(-len * 0.01, fusY - bodyR * 0.62, 0);
     fairing.castShadow = true;
     bodyGroup.add(fairing);
   }
 
-  // Realistic Cranked Yehudi Swept Wings (Jets) or High Tapered Wings (Turboprops)
-  const dihedral = isProp ? 0.032 : spec.isWidebody ? 0.085 : 0.07;
-  const rootF = isProp ? halfLen * 0.20 : halfLen * 0.26;
-  const rootB = isProp ? -halfLen * 0.16 : -halfLen * 0.28;
+  // Lofted 3D Cambered Tapered Airfoil Wings (Jets) or High Tapered Wings (Turboprops)
+  const dihedral = isProp ? 0.028 : spec.isWidebody ? 0.088 : 0.072;
+  const rootF = isProp ? halfLen * 0.20 : halfLen * 0.27;
+  const rootB = isProp ? -halfLen * 0.15 : -halfLen * 0.24;
   const kinkFrac = 0.34;
-  const kinkF = isProp ? halfLen * 0.15 : halfLen * 0.04;
-  const kinkB = isProp ? -halfLen * 0.15 : -halfLen * 0.28;
-  const tipF = isProp ? halfLen * 0.08 : -halfLen * 0.31;
-  const tipB = isProp ? -halfLen * 0.13 : -halfLen * 0.48;
-
-  const wingShape = isProp
-    ? makeWingShape(rootF, rootB, tipF, tipB, halfSpan)
-    : makeCrankedWingShape(rootF, rootB, kinkFrac, kinkF, kinkB, tipF, tipB, halfSpan);
-  const wingThick = spec.isWidebody ? 0.048 : 0.036;
-  const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
-    depth: wingThick,
-    bevelEnabled: true,
-    bevelThickness: 0.01,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-  });
-  wingGeo.translate(0, 0, -wingThick * 0.5);
+  const kinkF = isProp ? halfLen * 0.14 : halfLen * 0.05;
+  const kinkB = isProp ? -halfLen * 0.14 : -halfLen * 0.24;
+  const tipF = isProp ? halfLen * 0.07 : -halfLen * 0.30;
+  const tipB = isProp ? -halfLen * 0.12 : -halfLen * 0.44;
+  const wingThick = spec.isWidebody ? 0.055 : 0.04;
 
   // Wingtip accent color matches real carrier liveries
   const wlColor =
@@ -398,31 +582,45 @@ export function createAircraftModel(f: Flight): AircraftRig {
             : airline.iata === 'D0'
               ? '#d40511'
               : airline.tailColor;
-  const wlMat = new THREE.MeshStandardMaterial({ color: wlColor, roughness: 0.28, metalness: 0.18 });
+  const wlMat = new THREE.MeshStandardMaterial({ color: wlColor, roughness: 0.26, metalness: 0.2 });
   const isRakedTip = spec.id === 'b789' || spec.id === 'b748';
   const isA350Curved = spec.id === 'a359';
 
-  for (const side of [-1, 1]) {
+  for (const side of [-1, 1] as Array<-1 | 1>) {
     // Pivot at wing root so dihedral rotates wing, flap canoes, winglet & nav light together!
     const wingPivot = new THREE.Group();
     wingPivot.position.set(0, wingY, 0);
     wingPivot.rotation.x = -dihedral * side;
     bodyGroup.add(wingPivot);
 
-    const wMesh = new THREE.Mesh(wingGeo, wingMat);
-    wMesh.rotation.x = side === 1 ? Math.PI / 2 : -Math.PI / 2;
+    const wGeo = buildAirfoilWingGeometry(
+      side,
+      halfSpan,
+      rootF,
+      rootB,
+      kinkFrac,
+      kinkF,
+      kinkB,
+      tipF,
+      tipB,
+      isProp ? 0.11 : 0.125,
+      isProp ? 0.075 : 0.07,
+      isProp ? 0.018 : 0.022,
+      isProp
+    );
+    const wMesh = new THREE.Mesh(wGeo, wingMat);
     wMesh.castShadow = true;
     wMesh.receiveShadow = true;
     wingPivot.add(wMesh);
 
-    // Aerodynamic flap track fairing canoes under swept jet wings
+    // Slim aerodynamic flap-track fairing canoes tucked neatly under trailing edge
     if (!isProp && !isBizJet) {
       const fStations = spec.isWidebody ? [0.28, 0.48, 0.68, 0.84] : [0.30, 0.52, 0.72];
       for (const yf of fStations) {
         const fx = wingTrailingEdgeX(yf, rootB, kinkFrac, kinkB, tipB);
-        const canoe = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), wingMat);
-        canoe.scale.set(0.16 * (spec.isWidebody ? 1.25 : 0.9), 0.032, 0.028);
-        canoe.position.set(fx - 0.04, -wingThick * 0.62, side * halfSpan * yf);
+        const canoe = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), fairingMat);
+        canoe.scale.set(0.11 * (spec.isWidebody ? 1.2 : 0.9), 0.022, 0.018);
+        canoe.position.set(fx - 0.015, -wingThick * 0.34, side * halfSpan * yf);
         wingPivot.add(canoe);
       }
     }
@@ -431,65 +629,68 @@ export function createAircraftModel(f: Flight): AircraftRig {
     const tipMidX = (tipF + tipB) * 0.5;
     if (!isProp) {
       if (isRakedTip) {
-        // Sleek swept-back raked wingtip extension (Boeing 787-9 / 747-8i)
         const rakedShape = new THREE.Shape();
         rakedShape.moveTo(tipF, 0);
         rakedShape.lineTo(tipF - 0.28, halfSpan * 0.11);
         rakedShape.lineTo(tipB - 0.16, halfSpan * 0.10);
         rakedShape.lineTo(tipB, 0);
         rakedShape.closePath();
-        const rakedGeo = new THREE.ExtrudeGeometry(rakedShape, { depth: 0.026, bevelEnabled: false });
-        rakedGeo.translate(0, 0, -0.013);
+        const rakedGeo = new THREE.ExtrudeGeometry(rakedShape, { depth: 0.016, bevelEnabled: false });
+        rakedGeo.translate(0, 0, -0.008);
         const raked = new THREE.Mesh(rakedGeo, wingMat);
         raked.rotation.x = (side === 1 ? Math.PI / 2 : -Math.PI / 2) - side * 0.14;
-        raked.position.set(0, 0.01, side * (halfSpan * 0.985));
+        raked.position.set(0, 0.005, side * (halfSpan * 0.985));
         raked.castShadow = true;
         wingPivot.add(raked);
       } else if (isA350Curved) {
-        // Graceful curved Airbus A350 scimitar blended winglet
         const wlShape = new THREE.Shape();
-        wlShape.moveTo(0.14, 0);
-        wlShape.quadraticCurveTo(0.02, 0.18, -0.18, 0.34);
-        wlShape.lineTo(-0.24, 0.32);
-        wlShape.quadraticCurveTo(-0.1, 0.15, -0.04, 0);
+        wlShape.moveTo(0.12, 0);
+        wlShape.quadraticCurveTo(0.02, 0.17, -0.17, 0.31);
+        wlShape.lineTo(-0.22, 0.29);
+        wlShape.quadraticCurveTo(-0.09, 0.14, -0.04, 0);
         wlShape.closePath();
-        const wlGeo = new THREE.ExtrudeGeometry(wlShape, { depth: 0.024, bevelEnabled: false });
-        wlGeo.translate(0, 0, -0.012);
+        const wlGeo = new THREE.ExtrudeGeometry(wlShape, { depth: 0.016, bevelEnabled: false });
+        wlGeo.translate(0, 0, -0.008);
         const wl = new THREE.Mesh(wlGeo, wlMat);
-        wl.position.set(tipMidX, 0.01, side * halfSpan * 0.99);
+        wl.position.set(tipMidX, 0.005, side * halfSpan * 0.99);
         wl.rotation.x = side * 0.26;
         wl.castShadow = true;
         wingPivot.add(wl);
       } else {
-        // Crisp canted sharklet / blended winglet (A320neo, B737-800, E190, A380, PC-24)
-        const wlH = spec.size === 'XS' ? 0.16 : spec.isWidebody ? 0.30 : 0.23;
+        const wlH = spec.size === 'XS' ? 0.14 : spec.isWidebody ? 0.26 : 0.20;
         const wlShape = new THREE.Shape();
-        wlShape.moveTo(0.11, 0);
-        wlShape.lineTo(-0.08, wlH);
-        wlShape.lineTo(-0.17, wlH * 0.95);
-        wlShape.lineTo(-0.07, 0);
+        wlShape.moveTo(0.09, 0);
+        wlShape.lineTo(-0.07, wlH);
+        wlShape.lineTo(-0.15, wlH * 0.94);
+        wlShape.lineTo(-0.06, 0);
         wlShape.closePath();
-        const wlGeo = new THREE.ExtrudeGeometry(wlShape, { depth: 0.022, bevelEnabled: false });
-        wlGeo.translate(0, 0, -0.011);
+        const wlGeo = new THREE.ExtrudeGeometry(wlShape, { depth: 0.014, bevelEnabled: false });
+        wlGeo.translate(0, 0, -0.007);
         const wl = new THREE.Mesh(wlGeo, wlMat);
-        wl.position.set(tipMidX, 0.01, side * halfSpan * 0.985);
+        wl.position.set(tipMidX, 0.004, side * halfSpan * 0.985);
         wl.rotation.x = side * 0.18;
         wl.castShadow = true;
         wingPivot.add(wl);
       }
     }
 
-    // Wingtip Navigation Light (red port = -Z, green starboard = +Z)
+    // Crisp scaled-down flush wingtip Navigation Light (red port = -Z, green starboard = +Z)
     const nav = new THREE.Mesh(
-      new THREE.SphereGeometry(0.036, 8, 8),
+      new THREE.SphereGeometry(0.02, 8, 8),
       new THREE.MeshBasicMaterial({ color: side === -1 ? '#ef4444' : '#22c55e' })
     );
-    nav.position.set(isRakedTip ? tipF - 0.26 : tipF, 0.02, side * (isRakedTip ? halfSpan * 1.09 : halfSpan));
+    nav.position.set(isRakedTip ? tipF - 0.26 : tipF - 0.01, 0.006, side * (isRakedTip ? halfSpan * 1.09 : halfSpan * 0.995));
     wingPivot.add(nav);
   }
 
-  // Engines: Swept Pylons + Hollow Metallic Turbofans (2/4) or 6-Blade Turboprops!
+  // Engines: Forward-Slung Hollow Metallic Turbofans (with spinning blades!) or 6-Blade Turboprops
   const props: THREE.Group[] = [];
+  const fans: THREE.Mesh[] = [];
+  const fanFaceMat = new THREE.MeshStandardMaterial({
+    map: getTurbofanFaceTexture(),
+    roughness: 0.34,
+    metalness: 0.72,
+  });
   const engColor =
     airline.iata === 'OS' || airline.iata === 'EK'
       ? '#d91f26'
@@ -502,60 +703,70 @@ export function createAircraftModel(f: Flight): AircraftRig {
             : airline.iata === 'LH'
               ? '#05164d'
               : '#eef2f6';
-  const engMat = new THREE.MeshStandardMaterial({ color: engColor, roughness: 0.26, metalness: 0.28 });
+  const engMat = new THREE.MeshStandardMaterial({ color: engColor, roughness: 0.24, metalness: 0.28, envMapIntensity: 0.95 });
 
-  const engineMounts: Array<{ ex: number; ey: number; ez: number; er: number; el: number; side: number; outboard?: boolean }> = [];
+  const engineMounts: Array<{ ex: number; ey: number; ez: number; er: number; el: number; side: number; outboard?: boolean; leX?: number }> = [];
   if (isBizJet) {
-    // Twin aft fuselage pods (Pilatus PC-24 / Citation XLS+)
     for (const side of [-1, 1]) {
       engineMounts.push({
         ex: -halfLen * 0.50,
         ey: fusY + bodyR * 0.24,
-        ez: side * (bodyR + 0.105),
-        er: 0.072,
+        ez: side * (bodyR + 0.095),
+        er: 0.068,
         el: 0.36,
         side,
       });
     }
   } else if (spec.engineCount === 4) {
-    // Quad-jets (Airbus A380-800 / Boeing 747-8i)
     for (const side of [-1, 1]) {
-      const inboardZ = halfSpan * 0.31;
-      const outZ = halfSpan * 0.60;
+      const inFrac = 0.31;
+      const outFrac = 0.59;
+      const inboardZ = halfSpan * inFrac;
+      const outZ = halfSpan * outFrac;
+      const inLe = wingLeadingEdgeX(inFrac, rootF, kinkFrac, kinkF, tipF);
+      const outLe = wingLeadingEdgeX(outFrac, rootF, kinkFrac, kinkF, tipF);
       engineMounts.push({
-        ex: halfLen * 0.08,
-        ey: wingY + Math.sin(dihedral) * inboardZ - 0.19,
+        ex: inLe + 0.50 * 0.30,
+        ey: wingY + Math.sin(dihedral) * inboardZ - 0.175,
         ez: side * inboardZ,
-        er: 0.132,
+        er: 0.122,
         el: 0.50,
         side,
+        leX: inLe,
       });
       engineMounts.push({
-        ex: -halfLen * 0.07,
-        ey: wingY + Math.sin(dihedral) * outZ - 0.165,
+        ex: outLe + 0.44 * 0.28,
+        ey: wingY + Math.sin(dihedral) * outZ - 0.155,
         ez: side * outZ,
-        er: 0.118,
+        er: 0.108,
         el: 0.44,
         side,
         outboard: true,
+        leX: outLe,
       });
     }
   } else {
     for (const side of [-1, 1]) {
-      const ezAbs = halfSpan * (isProp ? 0.35 : 0.34);
+      const spanFrac = isProp ? 0.34 : 0.33;
+      const ezAbs = halfSpan * spanFrac;
       const wingLocalY = wingY + Math.sin(dihedral) * ezAbs;
+      const leX = isProp
+        ? rootF + (tipF - rootF) * spanFrac
+        : wingLeadingEdgeX(spanFrac, rootF, kinkFrac, kinkF, tipF);
+      const el = isProp ? 0.46 : spec.isWidebody ? 0.54 : 0.44;
       engineMounts.push({
-        ex: isProp ? halfLen * 0.11 : halfLen * 0.05,
-        ey: isProp ? wingLocalY - 0.065 : wingLocalY - (spec.isWidebody ? 0.21 : 0.175),
+        ex: isProp ? leX + 0.08 : leX + el * 0.34, // forward-slung ~65% ahead of wing leading edge!
+        ey: isProp ? wingLocalY - 0.062 : wingLocalY - (spec.isWidebody ? 0.19 : 0.158),
         ez: side * ezAbs,
-        er: isProp ? 0.074 : spec.isWidebody ? 0.155 : 0.118,
-        el: isProp ? 0.46 : spec.isWidebody ? 0.54 : 0.42,
+        er: isProp ? 0.07 : spec.isWidebody ? 0.145 : 0.112,
+        el,
         side,
+        leX,
       });
     }
   }
 
-  for (const { ex, ey, ez, er, el, side } of engineMounts) {
+  for (const { ex, ey, ez, er, el, side, leX } of engineMounts) {
     if (isProp) {
       // Sleek elongated turboprop nacelle
       const nacelle = new THREE.Mesh(
@@ -606,25 +817,26 @@ export function createAircraftModel(f: Flight): AircraftRig {
       bodyGroup.add(propGroup);
       props.push(propGroup);
     } else {
-      // Swept engine mounting pylon (stops cleanly flush INSIDE wing underside — no poke-through!)
+      // Slim aerodynamic swept pylon connecting engine casing cleanly into wing underside & LE
       if (isBizJet) {
-        const stub = new THREE.Mesh(new THREE.BoxGeometry(el * 0.52, 0.04, 0.14), wingMat);
-        stub.position.set(ex - 0.01, ey - 0.01, ez - side * 0.08);
+        const stub = new THREE.Mesh(new THREE.BoxGeometry(el * 0.46, 0.032, 0.12), fairingMat);
+        stub.position.set(ex - 0.01, ey - 0.01, ez - side * 0.07);
         bodyGroup.add(stub);
       } else {
         const wingLocalY = wingY + Math.sin(dihedral) * Math.abs(ez);
-        const topY = wingLocalY - wingThick * 0.15;
+        const topY = wingLocalY - wingThick * 0.05;
         const botY = ey + er * 0.62;
-        const pH = Math.max(0.06, topY - botY);
+        const pH = Math.max(0.05, topY - botY);
+        const backX = leX !== undefined ? Math.min(leX - ex - 0.06, -el * 0.36) : -el * 0.34;
         const pylonShape = new THREE.Shape();
-        pylonShape.moveTo(el * 0.24, 0);
-        pylonShape.lineTo(el * 0.36, pH);
-        pylonShape.lineTo(-el * 0.32, pH);
-        pylonShape.lineTo(-el * 0.36, 0);
+        pylonShape.moveTo(el * 0.18, 0);
+        pylonShape.lineTo(el * 0.08, pH);
+        pylonShape.lineTo(backX, pH);
+        pylonShape.lineTo(-el * 0.34, 0);
         pylonShape.closePath();
-        const pylonGeo = new THREE.ExtrudeGeometry(pylonShape, { depth: 0.036, bevelEnabled: false });
-        pylonGeo.translate(0, 0, -0.018);
-        const pylon = new THREE.Mesh(pylonGeo, wingMat);
+        const pylonGeo = new THREE.ExtrudeGeometry(pylonShape, { depth: 0.024, bevelEnabled: false });
+        pylonGeo.translate(0, 0, -0.012);
+        const pylon = new THREE.Mesh(pylonGeo, fairingMat);
         pylon.position.set(ex, botY, ez);
         pylon.castShadow = true;
         bodyGroup.add(pylon);
@@ -638,109 +850,105 @@ export function createAircraftModel(f: Flight): AircraftRig {
       bodyGroup.add(cowl);
 
       // Polished metallic silver intake lip ring
-      const lip = new THREE.Mesh(new THREE.TorusGeometry(er * 0.85, er * 0.068, 10, 22), silverMat);
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(er * 0.85, er * 0.064, 10, 24), silverMat);
       lip.rotation.y = Math.PI / 2;
       lip.position.set(ex + el * 0.49, ey, ez);
       bodyGroup.add(lip);
 
-      // Recessed dark fan face inside the throat
-      const fan = new THREE.Mesh(new THREE.CircleGeometry(er * 0.77, 18), throatMat);
+      // Spinning curved-blade radial titanium fan disc inside deep throat!
+      const fan = new THREE.Mesh(new THREE.CircleGeometry(er * 0.78, 22), fanFaceMat);
       fan.rotation.y = Math.PI / 2;
-      fan.position.set(ex + el * 0.30, ey, ez);
+      fan.position.set(ex + el * 0.32, ey, ez);
       bodyGroup.add(fan);
+      fans.push(fan);
 
-      // Cone spinner inside intake throat
-      const spinner = new THREE.Mesh(new THREE.ConeGeometry(er * 0.24, el * 0.22, 12), titaniumMat);
+      // Glossy dark spinner cone inside intake throat
+      const spinner = new THREE.Mesh(new THREE.ConeGeometry(er * 0.21, el * 0.20, 12), throatMat);
       spinner.rotation.z = -Math.PI / 2;
-      spinner.position.set(ex + el * 0.35, ey, ez);
+      spinner.position.set(ex + el * 0.38, ey, ez);
       bodyGroup.add(spinner);
 
-      // Rear titanium exhaust nozzle + sharp tailcone core plug
+      // Rear titanium exhaust nozzle + sharp core plug (+ subtle Boeing chevron ring on 787/747-8)
       const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(er * 0.56, er * 0.68, el * 0.28, 16), titaniumMat);
       nozzle.rotation.z = Math.PI / 2;
       nozzle.position.set(ex - el * 0.48, ey, ez);
       bodyGroup.add(nozzle);
 
-      const corePlug = new THREE.Mesh(new THREE.ConeGeometry(er * 0.28, el * 0.34, 12), throatMat);
+      if (spec.id === 'b789' || spec.id === 'b748') {
+        const chevRing = new THREE.Mesh(new THREE.TorusGeometry(er * 0.68, er * 0.025, 6, 16), silverMat);
+        chevRing.rotation.y = Math.PI / 2;
+        chevRing.position.set(ex - el * 0.41, ey, ez);
+        bodyGroup.add(chevRing);
+      }
+
+      const corePlug = new THREE.Mesh(new THREE.ConeGeometry(er * 0.26, el * 0.32, 12), throatMat);
       corePlug.rotation.z = Math.PI / 2;
       corePlug.position.set(ex - el * 0.64, ey, ez);
       bodyGroup.add(corePlug);
     }
   }
 
-  // Swept 3D Vertical Tail Fin + Forward Dorsal Fin Fillet (sleek real-world proportions!)
-  const finH = isProp ? 0.72 : spec.isDoubleDeck ? 1.06 : spec.isWidebody ? 0.90 : spec.size === 'XS' ? 0.54 : 0.72;
-  const finC = isProp ? 0.54 : spec.isDoubleDeck ? 0.98 : spec.isWidebody ? 0.84 : spec.size === 'XS' ? 0.46 : 0.62;
-  const finBack = -finC * 0.42;
+  // Sleek Tapered 3D Airfoil Vertical Tail Fin + Dorsal Fillet (realistic airliner height!)
+  const finH = isProp ? 0.56 : spec.isDoubleDeck ? 0.86 : spec.isWidebody ? 0.72 : spec.size === 'XS' ? 0.42 : 0.54;
+  const finC = finH * 0.96;
+  const finBack = -finC * 0.40;
   const tailTex = getTailLiveryTexture(airline.iata, airline.tailColor);
-  const finShape = new THREE.Shape();
-  finShape.moveTo(0, 0);
-  finShape.lineTo(finC, 0);
-  finShape.lineTo(finC * 0.18, finH);
-  finShape.lineTo(finBack, finH * 0.94);
-  finShape.closePath();
-
-  const finDepth = spec.isWidebody ? 0.052 : 0.04;
-  const finGeo = new THREE.ExtrudeGeometry(finShape, {
-    depth: finDepth,
-    bevelEnabled: true,
-    bevelThickness: 0.006,
-    bevelSize: 0.005,
-    bevelSegments: 1,
-  });
-  finGeo.translate(0, 0, -finDepth * 0.5);
-  const posAttr = finGeo.attributes.position;
-  const uvAttr = finGeo.attributes.uv;
-  for (let i = 0; i < posAttr.count; i++) {
-    const u = (posAttr.getX(i) - finBack) / (finC - finBack);
-    const v = posAttr.getY(i) / finH;
-    uvAttr.setXY(i, u, v);
-  }
-  uvAttr.needsUpdate = true;
+  const finGeo = buildSymmetricAirfoilFinGeometry(
+    finC,
+    finH,
+    finBack,
+    spec.isWidebody ? 0.055 : 0.044,
+    spec.isWidebody ? 0.022 : 0.018
+  );
 
   const finMesh = new THREE.Mesh(
     finGeo,
-    new THREE.MeshStandardMaterial({ map: tailTex, roughness: 0.3, metalness: 0.12 })
+    new THREE.MeshStandardMaterial({ map: tailTex, roughness: 0.26, metalness: 0.14, envMapIntensity: 0.9 })
   );
-  finMesh.position.set(-halfLen * 0.92 - finC * 0.06, fusY + bodyR * 0.24, 0);
+  finMesh.position.set(-halfLen * 0.91 - finC * 0.06, fusY + bodyR * 0.22, 0);
   finMesh.castShadow = true;
   bodyGroup.add(finMesh);
 
   // Smooth forward-sloping dorsal fin fillet blending vertical fin into fuselage spine
   const filletShape = new THREE.Shape();
   filletShape.moveTo(0, 0);
-  filletShape.lineTo(finC * 0.98, 0);
-  filletShape.lineTo(finC * 0.14, finH * 0.22);
+  filletShape.lineTo(finC * 0.85, 0);
+  filletShape.lineTo(finC * 0.1, finH * 0.2);
   filletShape.closePath();
-  const filletGeo = new THREE.ExtrudeGeometry(filletShape, { depth: finDepth * 0.84, bevelEnabled: false });
-  filletGeo.translate(0, 0, -finDepth * 0.42);
+  const filletGeo = new THREE.ExtrudeGeometry(filletShape, { depth: 0.028, bevelEnabled: false });
+  filletGeo.translate(0, 0, -0.014);
   const fillet = new THREE.Mesh(
     filletGeo,
-    new THREE.MeshStandardMaterial({ color: airline.tailColor, roughness: 0.3 })
+    new THREE.MeshStandardMaterial({ color: airline.tailColor, roughness: 0.28 })
   );
-  fillet.position.set(finMesh.position.x + finC * 0.52, fusY + bodyR * 0.36, 0);
+  fillet.position.set(finMesh.position.x + finC * 0.56, fusY + bodyR * 0.34, 0);
   bodyGroup.add(fillet);
 
-  // Horizontal Stabilizers with realistic upward dihedral (T-tail on turboprops & XS rear-engine jets!)
+  // Horizontal Stabilizers with tapered 3D airfoil loft & upward dihedral
   const hasTTail = isProp || isBizJet;
-  const hsY = hasTTail ? fusY + bodyR * 0.24 + finH - 0.04 : fusY + bodyR * 0.28;
+  const hsY = hasTTail ? fusY + bodyR * 0.22 + finH - 0.04 : fusY + bodyR * 0.26;
   const hsX = hasTTail ? -halfLen * 0.99 : -halfLen * 0.86;
-  const hsShape = makeWingShape(0.24, -0.18, -0.07, -0.25, halfSpan * 0.39);
-  const hsGeo = new THREE.ExtrudeGeometry(hsShape, {
-    depth: 0.032,
-    bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.006,
-    bevelSegments: 1,
-  });
-  hsGeo.translate(0, 0, -0.016);
-  const hsDihedral = hasTTail ? -0.02 : 0.085;
-  for (const side of [-1, 1]) {
+  const hsDihedral = hasTTail ? -0.02 : 0.08;
+  for (const side of [-1, 1] as Array<-1 | 1>) {
     const hsPivot = new THREE.Group();
     hsPivot.position.set(hsX, hsY, 0);
     hsPivot.rotation.x = -hsDihedral * side;
+    const hsGeo = buildAirfoilWingGeometry(
+      side,
+      halfSpan * 0.37,
+      0.21,
+      -0.15,
+      0.4,
+      0.06,
+      -0.19,
+      -0.07,
+      -0.23,
+      0.095,
+      0.06,
+      0.0,
+      false
+    );
     const hs = new THREE.Mesh(hsGeo, wingMat);
-    hs.rotation.x = side === 1 ? Math.PI / 2 : -Math.PI / 2;
     hs.castShadow = true;
     hsPivot.add(hs);
     bodyGroup.add(hsPivot);
@@ -792,29 +1000,46 @@ export function createAircraftModel(f: Flight): AircraftRig {
   }
   bodyGroup.add(gearGroup);
 
-  // Blinking White Tail Strobe & Red Top Anti-Collision Beacon
+  // Realistic scaled-down lighting & roof antennas/satcom dome
   const strobeMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.048, 8, 8),
+    new THREE.SphereGeometry(0.024, 8, 8),
     new THREE.MeshBasicMaterial({ color: '#ffffff' })
   );
   strobeMesh.position.set(-halfLen - bodyR * 0.44, fusY + bodyR * 0.34, 0);
   bodyGroup.add(strobeMesh);
 
+  const topCrown = spec.isDoubleDeck ? bodyR * 1.22 : bodyR;
   const beaconMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(0.044, 8, 8),
+    new THREE.SphereGeometry(0.022, 8, 8),
     new THREE.MeshBasicMaterial({ color: '#ef4444' })
   );
-  const topCrown = spec.isDoubleDeck ? bodyR * 1.24 : bodyR;
-  beaconMesh.position.set(0.08, fusY + topCrown + 0.035, 0);
+  beaconMesh.position.set(0.06, fusY + topCrown + 0.018, 0);
   bodyGroup.add(beaconMesh);
 
-  // Crisp wing-root landing light lenses
-  for (const lz of [-bodyR * 0.92, bodyR * 0.92]) {
+  // Subtle VHF blade antenna on top spine
+  const vhf = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.045, 0.01), silverMat);
+  vhf.position.set(halfLen * 0.36, fusY + topCrown + 0.02, 0);
+  vhf.rotation.z = -0.35;
+  bodyGroup.add(vhf);
+
+  // Sleek white Satcom Wi-Fi radome on M/L/XL airliners
+  if (spec.size === 'M' || spec.size === 'L' || spec.size === 'XL') {
+    const sat = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 10, 8),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.25 })
+    );
+    sat.scale.set(0.11, 0.032, 0.045);
+    sat.position.set(-halfLen * 0.14, fusY + topCrown + 0.012, 0);
+    bodyGroup.add(sat);
+  }
+
+  // Crisp flush wing-root landing light lenses
+  for (const lz of [-bodyR * 0.88, bodyR * 0.88]) {
     const lens = new THREE.Mesh(
-      new THREE.SphereGeometry(0.032, 8, 8),
+      new THREE.SphereGeometry(0.018, 8, 8),
       new THREE.MeshBasicMaterial({ color: '#ffffff' })
     );
-    lens.position.set(rootF * 0.85, wingY + 0.01, lz);
+    lens.position.set(rootF * 0.90, wingY + 0.005, lz);
     bodyGroup.add(lens);
   }
 
@@ -834,7 +1059,7 @@ export function createAircraftModel(f: Flight): AircraftRig {
   lightCone.visible = false;
   bodyGroup.add(lightCone);
 
-  return { group, bodyGroup, gearGroup, props, strobeMesh, beaconMesh, lightCone, fusMat, selRing };
+  return { group, bodyGroup, gearGroup, props, fans, contactShadow, strobeMesh, beaconMesh, lightCone, fusMat, selRing };
 }
 
 export function updateAircraftModel(
@@ -865,10 +1090,21 @@ export function updateAircraftModel(
     rig.gearGroup.visible = f.z < 0.65;
   }
 
-  // Spin turboprops
+  // Spin turboprops & curved turbofan blades (fast in flight/taxi, slow idle while parked)
   for (const p of rig.props) {
     p.rotation.x = f.propAngle;
   }
+  const fanRate = f.state === 'SERVICING' ? 1.8 : 18.0;
+  for (const fan of rig.fans) {
+    fan.rotation.z = simTime * fanRate;
+  }
+
+  // Anchor ground AO contact shadow smoothly (fade out with altitude & night)
+  const altFade = Math.max(0, 1 - f.z * 0.28);
+  const nightFade = 1 - smoothstep(0.3, 0.9, nightFactor) * 0.65;
+  rig.contactShadow.position.y = -f.z + 0.036;
+  rig.contactShadow.visible = altFade > 0.05;
+  (rig.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.56 * altFade * nightFade;
 
   // Flashing beacons
   rig.strobeMesh.visible = Math.sin(simTime * 8.5 + f.x * 0.4) > 0.72;
@@ -899,6 +1135,24 @@ export function createVehicleModel(v: Vehicle): VehicleRig {
   const headlightMats: THREE.MeshBasicMaterial[] = [];
   let liftBox: THREE.Group | undefined;
   let carts: THREE.Group[] | undefined;
+
+  // Soft oval AO contact shadow grounding service vehicle on concrete apron
+  const aoLen = v.type === 'bus' ? 1.45 : v.type === 'baggage' ? 2.1 : 1.05;
+  const aoWid = v.type === 'bus' ? 0.66 : 0.54;
+  const ao = new THREE.Mesh(
+    new THREE.PlaneGeometry(aoLen, aoWid),
+    new THREE.MeshBasicMaterial({
+      map: getVehicleContactShadowTexture(),
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    })
+  );
+  ao.rotation.x = -Math.PI / 2;
+  ao.position.set(v.type === 'baggage' ? -0.45 : 0, 0.032, 0);
+  group.add(ao);
 
   const wheelMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
   const addWheels = (positions: Array<[number, number]>, r = 0.075) => {
