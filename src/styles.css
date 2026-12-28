@@ -1437,6 +1437,15 @@ button:disabled {
   gap: 8px;
 }
 
+.section-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+  padding: 4px 2px 0;
+}
+
 .shop-card {
   display: flex;
   align-items: center;

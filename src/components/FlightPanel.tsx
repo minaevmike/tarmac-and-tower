@@ -37,6 +37,7 @@ interface FlightPanelProps {
   onDispatchService: (flightId: string, service: ServiceType) => void;
   onDispatchAll: (flightId: string) => void;
   onClearTakeoff: (id: string) => void;
+  onUnlockTerminal: (terminalId: string) => void;
   onUnlockStand: (standId: string) => void;
   onBuyAirBridge: (standId: string) => void;
   onBuySupervisor: (standId: string) => void;
@@ -105,6 +106,7 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
   onDispatchService,
   onDispatchAll,
   onClearTakeoff,
+  onUnlockTerminal,
   onUnlockStand,
   onBuyAirBridge,
   onBuySupervisor,
@@ -410,15 +412,19 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
       (sz) => SIZE_ORDER[sz] <= SIZE_ORDER[s.maxSize]
     );
     const meta = AIRCRAFT_SIZE_META[s.maxSize];
+    const parentTerm = snap.terminals.find((t) => t.id === s.terminalId);
+    const termLocked = Boolean(parentTerm && !parentTerm.unlocked);
     const linkedFlightId = s.occupiedBy ?? s.reservedBy;
     const linkedFlight = linkedFlightId ? snap.flights.find((f) => f.id === linkedFlightId) ?? null : null;
-    const statusLabel = !s.unlocked
-      ? 'Locked'
-      : s.occupiedBy
-        ? 'Occupied'
-        : s.reservedBy
-          ? 'Reserved'
-          : 'Available';
+    const statusLabel = termLocked
+      ? `${s.terminalId} Locked`
+      : !s.unlocked
+        ? 'Locked'
+        : s.occupiedBy
+          ? 'Occupied'
+          : s.reservedBy
+            ? 'Reserved'
+            : 'Available';
     const statusTone = !s.unlocked ? 'blue' : s.occupiedBy ? 'amber' : s.reservedBy ? 'cyan' : 'emerald';
     const shortfall = Math.max(0, s.cost - snap.cash);
 
@@ -429,17 +435,22 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
           <div>
             <div className="sel-title-row">
               <strong className="sel-flight-no">Stand {s.id}</strong>
+              {snap.terminals.length > 1 && (
+                <span className="count-pill">{s.terminalId}</span>
+              )}
               <span className={`size-chip size-${s.maxSize}`}>
                 Up to {s.maxSize} · {meta.label}
               </span>
               {s.airBridgeInstalled && <span className="jb-chip">Air Bridge</span>}
             </div>
             <div className="sel-sub">
-              {s.unlocked
-                ? s.supervisorUnlocked
-                  ? `Auto-Crew ${s.supervisorEnabled ? 'ON' : 'OFF'} · Ready for ops`
-                  : 'Remote stand — tap below to upgrade'
-                : `Expansion pad at ${snap.airportShortName}`}
+              {termLocked && parentTerm
+                ? `Connected to ${parentTerm.name} (build terminal first)`
+                : s.unlocked
+                  ? s.supervisorUnlocked
+                    ? `Auto-Crew ${s.supervisorEnabled ? 'ON' : 'OFF'} · Ready for ops`
+                    : 'Remote stand — tap below to upgrade'
+                  : `Expansion pad at ${snap.airportShortName}`}
             </div>
           </div>
           <div className="sel-right">
@@ -478,15 +489,27 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
 
         <div className="action-stack">
           {!s.unlocked ? (
-            <button
-              className="big-action-btn emerald"
-              disabled={snap.cash < s.cost}
-              onClick={() => onUnlockStand(s.id)}
-            >
-              {snap.cash >= s.cost
-                ? `Buy Stand ${s.id} · €${s.cost.toLocaleString()}`
-                : `Need €${shortfall.toLocaleString()} more (€${s.cost.toLocaleString()})`}
-            </button>
+            termLocked && parentTerm ? (
+              <button
+                className="big-action-btn sky"
+                disabled={snap.cash < parentTerm.unlockCost}
+                onClick={() => onUnlockTerminal(parentTerm.id)}
+              >
+                {snap.cash >= parentTerm.unlockCost
+                  ? `Build ${parentTerm.name} First · €${parentTerm.unlockCost.toLocaleString()}`
+                  : `Need €${(parentTerm.unlockCost - snap.cash).toLocaleString()} for ${parentTerm.id}`}
+              </button>
+            ) : (
+              <button
+                className="big-action-btn emerald"
+                disabled={snap.cash < s.cost}
+                onClick={() => onUnlockStand(s.id)}
+              >
+                {snap.cash >= s.cost
+                  ? `Buy Stand ${s.id} · €${s.cost.toLocaleString()}`
+                  : `Need €${shortfall.toLocaleString()} more (€${s.cost.toLocaleString()})`}
+              </button>
+            )
           ) : (
             <>
               {linkedFlight && (

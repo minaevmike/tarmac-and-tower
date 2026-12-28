@@ -343,6 +343,7 @@ export const App: React.FC = () => {
             onDispatchService={(fid, svc: ServiceType) => engineRef.current?.dispatchService(fid, svc)}
             onDispatchAll={(fid) => engineRef.current?.dispatchAllReady(fid)}
             onClearTakeoff={(id) => engineRef.current?.clearTakeoff(id)}
+            onUnlockTerminal={(id) => engineRef.current?.unlockTerminal(id)}
             onUnlockStand={(id) => engineRef.current?.unlockStand(id)}
             onBuyAirBridge={(id) => engineRef.current?.buyAirBridge(id)}
             onBuySupervisor={(id) => engineRef.current?.buySupervisor(id)}
@@ -360,6 +361,7 @@ export const App: React.FC = () => {
           onClose={() => setShopOpen(false)}
           onUnlockAirport={(id) => engineRef.current?.unlockAirport(id)}
           onSwitchAirport={(id) => engineRef.current?.switchAirport(id)}
+          onUnlockTerminal={(id) => engineRef.current?.unlockTerminal(id)}
           onUnlockStand={(id) => engineRef.current?.unlockStand(id)}
           onBuyAirBridge={(id) => engineRef.current?.buyAirBridge(id)}
           onBuySupervisor={(id) => engineRef.current?.buySupervisor(id)}

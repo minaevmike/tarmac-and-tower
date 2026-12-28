@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ALPINE_TREES } from './airport';
+import { getFuelFarmX } from './airports';
 import { AIRLINE_MAP, canFitStand } from './data';
 import { GameEngine } from './engine';
 import {
@@ -258,6 +259,20 @@ export class ThreeSceneRenderer {
   // Terminal interior cutaway & living public transport animations
   private interiorView = false;
   private terminalShellGroup: THREE.Group | null = null;
+  private terminalVisuals: Array<{
+    id: string;
+    builtGroup: THREE.Group;
+    lockedPadGroup: THREE.Group;
+    shellGroup: THREE.Group;
+  }> = [];
+  private interTerminalLinks: Array<{
+    fromId: string;
+    toId: string;
+    group: THREE.Group;
+    shuttle: THREE.Group;
+    x1: number;
+    x2: number;
+  }> = [];
   private interiorFacilities: {
     baggage2: THREE.Group | null;
     dutyFree: THREE.Group | null;
@@ -381,6 +396,8 @@ export class ThreeSceneRenderer {
       parkingLevels: [],
     };
     this.terminalShellGroup = null;
+    this.terminalVisuals = [];
+    this.interTerminalLinks = [];
     this.interiorFacilities = {
       baggage2: null,
       dutyFree: null,
@@ -423,7 +440,7 @@ export class ThreeSceneRenderer {
     this.buildFacilityStructures(cfg);
     this.buildControlTower();
     this.buildHangarDepot();
-    this.buildFuelFarm();
+    this.buildFuelFarm(cfg);
     this.buildWindsock(cfg);
     this.buildBiomeProps(cfg.biome, cfg);
     this.buildClouds();
@@ -841,10 +858,12 @@ export class ThreeSceneRenderer {
     };
 
     const maxEntryX = Math.max(cfg.exitE2X, ...cfg.apronEntries);
+    const fuelX = getFuelFarmX(cfg);
     const alphaEndX = maxEntryX + 1.2;
-    const apronEndX = Math.max(38.4, maxEntryX + 1.2);
+    const apronEndX = Math.max(38.4, maxEntryX + 1.2, fuelX - 1.2);
+    const roadEndX = Math.max(38.6, fuelX + 2.6);
 
-    addFlat(3.8, 6.8, 38.6, 8.1, 0.02, taxiMat);
+    addFlat(3.8, 6.8, roadEndX, 8.1, 0.02, taxiMat);
     addFlat(7.0, 8.1, apronEndX, 14.2, 0.022, concreteMat);
     addFlat(4.1, 12.1, 8.2, 13.9, 0.02, taxiMat);
     addFlat(4.1, 12.1, 6.3, cfg.runwayConfig === 'parallel' ? 19.2 : 18.6, 0.02, taxiMat);
@@ -987,6 +1006,12 @@ export class ThreeSceneRenderer {
   }
 
   private buildTerminal(cfg: AirportConfig): void {
+    // Multi-terminal mega-hubs (ZRH, AMS, JFK, DXB)
+    if (cfg.terminals.length > 1) {
+      this.buildMultiTerminals(cfg);
+      return;
+    }
+
     const g = new THREE.Group();
     const concreteMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.75 });
     const floorMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.62, metalness: 0.06 });
@@ -1101,7 +1126,333 @@ export class ThreeSceneRenderer {
     this.buildTerminalInterior(g);
     this.buildTerminalPassengers(g);
 
+    this.terminalVisuals.push({
+      id: cfg.terminals[0].id,
+      builtGroup: g,
+      lockedPadGroup: new THREE.Group(),
+      shellGroup: shell,
+    });
     this.airportGroup.add(g);
+  }
+
+  private buildMultiTerminals(cfg: AirportConfig): void {
+    const concreteMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.75 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.62, metalness: 0.06 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: '#e8edf2', roughness: 0.58 });
+    const darkMetal = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.45, metalness: 0.5 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.32, metalness: 0.65 });
+    const beltMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.72 });
+    const deskMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.45 });
+    const seatMat = new THREE.MeshStandardMaterial({ color: '#1e3a5f', roughness: 0.55 });
+    const screenMat = new THREE.MeshStandardMaterial({
+      color: '#0284c7',
+      emissive: '#38bdf8',
+      emissiveIntensity: 0.65,
+      roughness: 0.2,
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: '#60b8e5',
+      emissive: '#fbbf24',
+      emissiveIntensity: 0,
+      roughness: 0.14,
+      metalness: 0.55,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    const roofGlassMat = new THREE.MeshStandardMaterial({
+      color: '#4fa8d5',
+      emissive: '#fbbf24',
+      emissiveIntensity: 0,
+      roughness: 0.14,
+      metalness: 0.65,
+    });
+    this.glassMats.push(glassMat, roofGlassMat);
+
+    const bagColors = ['#ef4444', '#3b82f6', '#f59e0b', '#10b981', '#a855f7'];
+    const paxColors = ['#38bdf8', '#f43f5e', '#f59e0b', '#10b981', '#a855f7', '#e2e8f0'];
+    const paxBodyGeo = new THREE.CylinderGeometry(0.06, 0.075, 0.21, 7);
+    const paxHeadGeo = new THREE.SphereGeometry(0.05, 7, 6);
+    const paxHeadMat = new THREE.MeshStandardMaterial({ color: '#fde68a', roughness: 0.7 });
+
+    cfg.terminals.forEach((term, tIdx) => {
+      const w = term.xEnd - term.xStart;
+      const cx = (term.xStart + term.xEnd) * 0.5;
+      const builtGroup = new THREE.Group();
+
+      // Foundation plinth & terrazzo interior floor
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(w, 0.24, 2.65), concreteMat);
+      plinth.position.set(cx, 0.12, 5.6);
+      plinth.castShadow = true;
+      plinth.receiveShadow = true;
+      builtGroup.add(plinth);
+
+      const floorSlab = new THREE.Mesh(new THREE.BoxGeometry(w - 0.35, 0.04, 2.45), floorMat);
+      floorSlab.position.set(cx, 0.255, 5.6);
+      floorSlab.receiveShadow = true;
+      builtGroup.add(floorSlab);
+
+      // Four translucent glass curtain walls
+      for (const zWall of [4.38, 6.82]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(w - 0.3, 1.05, 0.04), glassMat);
+        wall.position.set(cx, 0.78, zWall);
+        builtGroup.add(wall);
+      }
+      for (const xWall of [term.xStart + 0.15, term.xEnd - 0.15]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.05, 2.44), glassMat);
+        wall.position.set(xWall, 0.78, 5.6);
+        builtGroup.add(wall);
+      }
+      const mulStep = Math.max(2.1, (w - 0.3) / 5);
+      for (let mx = term.xStart + 0.15; mx <= term.xEnd - 0.12; mx += mulStep) {
+        for (const mz of [4.38, 6.82]) {
+          const mul = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.08, 0.08), darkMetal);
+          mul.position.set(mx, 0.78, mz);
+          builtGroup.add(mul);
+        }
+      }
+
+      // Removable shell (roof, accent fascia, skylights & glowing terminal sign board)
+      const shellGroup = new THREE.Group();
+      const upper = new THREE.Mesh(
+        new THREE.BoxGeometry(w - 0.9, 0.72, 1.9),
+        new THREE.MeshStandardMaterial({ color: term.accentColor, roughness: 0.56 })
+      );
+      upper.position.set(cx, 1.64, 5.5);
+      upper.castShadow = true;
+      shellGroup.add(upper);
+
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.22, 2.9), roofMat);
+      roof.position.set(cx, 2.13, 5.6);
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      shellGroup.add(roof);
+
+      const skyCount = w >= 11 ? 2 : 1;
+      for (let si = 0; si < skyCount; si++) {
+        const sx = skyCount === 1 ? cx : cx + (si === 0 ? -w * 0.24 : w * 0.24);
+        const sky = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.2, w * 0.34), 0.18, 1.1), roofGlassMat);
+        sky.position.set(sx, 2.32, 5.55);
+        shellGroup.add(sky);
+      }
+
+      const signW = Math.min(4.4, w * 0.62);
+      const signBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(signW, 0.68, 0.14),
+        new THREE.MeshStandardMaterial({
+          map: createTerminalSignTexture(term.signText),
+          roughness: 0.35,
+        })
+      );
+      signBoard.position.set(cx, 2.5, 7.0);
+      signBoard.castShadow = true;
+      shellGroup.add(signBoard);
+      builtGroup.add(shellGroup);
+
+      // Proportional interior concourse inside each terminal (visible in Inside View!)
+      const interior = new THREE.Group();
+      const bagCx = term.xStart + Math.min(1.65, w * 0.22);
+      const outerBelt = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.16, 0.78), beltMat);
+      outerBelt.position.set(bagCx, 0.36, 5.05);
+      interior.add(outerBelt);
+      const innerBelt = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.19, 0.36), steelMat);
+      innerBelt.position.set(bagCx, 0.37, 5.05);
+      interior.add(innerBelt);
+      for (let bi = 0; bi < 4; bi++) {
+        const bag = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.11, 0.12),
+          new THREE.MeshStandardMaterial({ color: bagColors[(bi + tIdx) % bagColors.length], roughness: 0.5 })
+        );
+        bag.position.set(bagCx, 0.48, 5.05);
+        interior.add(bag);
+        this.carouselBags.push({
+          mesh: bag,
+          phase: tIdx * 0.8 + (bi / 4) * Math.PI * 2,
+          cx: bagCx,
+          cz: 5.05,
+          rx: 0.72,
+          rz: 0.26,
+        });
+      }
+
+      // Check-in counters & glowing FIDS boards
+      const checkCount = Math.max(2, Math.min(4, Math.floor((w - 3.6) / 2.2)));
+      for (let ci = 0; ci < checkCount; ci++) {
+        const dx = cx - (checkCount - 1) * 0.36 + ci * 0.72;
+        const counter = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.34), deskMat);
+        counter.position.set(dx, 0.41, 4.92);
+        interior.add(counter);
+        const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.18, 0.04), screenMat);
+        monitor.position.set(dx, 0.72, 4.72);
+        interior.add(monitor);
+      }
+
+      // Departure gate benches facing apron glass
+      const benchCount = Math.max(2, Math.floor(w / 2.6));
+      for (let gi = 0; gi < benchCount; gi++) {
+        const gx = term.xStart + 1.3 + gi * ((w - 2.6) / Math.max(1, benchCount - 1));
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.18, 0.28), seatMat);
+        bench.position.set(gx, 0.37, 6.4);
+        interior.add(bench);
+      }
+
+      // Signature shop/lounge island at east end of each terminal
+      const shopIsland = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 0.32, 0.72),
+        new THREE.MeshStandardMaterial({
+          color: tIdx === 0 ? '#7c3aed' : tIdx === 1 ? '#ea580c' : '#b45309',
+          emissive: tIdx === 0 ? '#a855f7' : tIdx === 1 ? '#fb923c' : '#d97706',
+          emissiveIntensity: 0.28,
+          roughness: 0.35,
+        })
+      );
+      shopIsland.position.set(term.xEnd - 1.35, 0.44, 5.1);
+      interior.add(shopIsland);
+
+      // Animated mini passengers strolling inside this terminal
+      for (let pi = 0; pi < 5; pi++) {
+        const pg = new THREE.Group();
+        const body = new THREE.Mesh(
+          paxBodyGeo,
+          new THREE.MeshStandardMaterial({ color: paxColors[(pi + tIdx * 2) % paxColors.length], roughness: 0.65 })
+        );
+        body.position.y = 0.11;
+        pg.add(body);
+        const head = new THREE.Mesh(paxHeadGeo, paxHeadMat);
+        head.position.y = 0.26;
+        pg.add(head);
+        const px1 = term.xStart + 1.0;
+        const px2 = term.xEnd - 1.0;
+        const pz = 5.4 + (pi % 2) * 0.45;
+        pg.position.set(cx, 0.28, pz);
+        interior.add(pg);
+        this.passengers.push({
+          group: pg,
+          waypoints: [
+            [px1, pz],
+            [px2, pz],
+          ],
+          speed: 0.48 + (pi % 3) * 0.14,
+          phase: (pi / 5 + tIdx * 0.2) % 1,
+          minPax: 0,
+          yBase: 0.28,
+        });
+      }
+
+      builtGroup.add(interior);
+      this.airportGroup.add(builtGroup);
+
+      // Locked Terminal Construction Expansion Pad (visible until player buys the terminal!)
+      const lockedPadGroup = new THREE.Group();
+      const pad = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 0.14, 2.6),
+        new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.92 })
+      );
+      pad.position.set(cx, 0.07, 5.6);
+      pad.receiveShadow = true;
+      lockedPadGroup.add(pad);
+
+      // Yellow/amber construction perimeter outline
+      const cPts = [
+        new THREE.Vector3(term.xStart + 0.08, 0.16, 4.35),
+        new THREE.Vector3(term.xEnd - 0.08, 0.16, 4.35),
+        new THREE.Vector3(term.xEnd - 0.08, 0.16, 6.85),
+        new THREE.Vector3(term.xStart + 0.08, 0.16, 6.85),
+        new THREE.Vector3(term.xStart + 0.08, 0.16, 4.35),
+      ];
+      lockedPadGroup.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(cPts),
+          new THREE.LineBasicMaterial({ color: '#facc15' })
+        )
+      );
+
+      // Stacked steel girders & miniature yellow tower crane silhouette
+      const girderMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.6 });
+      for (let gi = 0; gi < 3; gi++) {
+        const gMesh = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.14, 0.22), girderMat);
+        gMesh.position.set(cx - 1.2, 0.22 + gi * 0.14, 5.7);
+        lockedPadGroup.add(gMesh);
+      }
+      const craneMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 });
+      const mast = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.6, 0.18), craneMat);
+      mast.position.set(cx + 1.4, 1.4, 5.3);
+      mast.castShadow = true;
+      lockedPadGroup.add(mast);
+      const jib = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 0.16), craneMat);
+      jib.position.set(cx + 0.6, 2.7, 5.3);
+      jib.castShadow = true;
+      lockedPadGroup.add(jib);
+
+      this.airportGroup.add(lockedPadGroup);
+      this.terminalVisuals.push({
+        id: term.id,
+        builtGroup,
+        lockedPadGroup,
+        shellGroup,
+      });
+    });
+
+    // Inter-terminal Glass SkyMetro People-Mover Skybridges + Animated Shuttles!
+    for (let i = 0; i < cfg.terminals.length - 1; i++) {
+      const tA = cfg.terminals[i];
+      const tB = cfg.terminals[i + 1];
+      const linkGroup = new THREE.Group();
+      const x1 = tA.xEnd - 0.1;
+      const x2 = tB.xStart + 0.1;
+      const span = Math.max(0.8, x2 - x1);
+      const midX = (x1 + x2) * 0.5;
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(span + 0.5, 0.12, 0.85), concreteMat);
+      deck.position.set(midX, 1.42, 5.55);
+      deck.castShadow = true;
+      linkGroup.add(deck);
+
+      const bridgeGlass = new THREE.MeshStandardMaterial({
+        color: '#38bdf8',
+        emissive: '#bae6fd',
+        emissiveIntensity: 0.22,
+        transparent: true,
+        opacity: 0.42,
+        roughness: 0.15,
+      });
+      for (const gz of [5.14, 5.96]) {
+        const wall = new THREE.Mesh(new THREE.BoxGeometry(span + 0.4, 0.48, 0.04), bridgeGlass);
+        wall.position.set(midX, 1.72, gz);
+        linkGroup.add(wall);
+      }
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(span + 0.5, 0.07, 0.9), steelMat);
+      roof.position.set(midX, 1.98, 5.55);
+      linkGroup.add(roof);
+
+      // Animated People-Mover SkyMetro Shuttle Pod
+      const shuttle = new THREE.Group();
+      const pod = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 0.34, 0.48),
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.25, metalness: 0.3 })
+      );
+      pod.position.y = 0.24;
+      shuttle.add(pod);
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.77, 0.1, 0.5),
+        new THREE.MeshStandardMaterial({ color: '#0ea5e9', emissive: '#38bdf8', emissiveIntensity: 0.35 })
+      );
+      stripe.position.y = 0.2;
+      shuttle.add(stripe);
+      shuttle.position.set(midX, 1.42, 5.55);
+      linkGroup.add(shuttle);
+
+      linkGroup.visible = false;
+      this.airportGroup.add(linkGroup);
+      this.interTerminalLinks.push({
+        fromId: tA.id,
+        toId: tB.id,
+        group: linkGroup,
+        shuttle,
+        x1: x1 + 0.22,
+        x2: x2 - 0.22,
+      });
+    }
   }
 
   private buildTerminalInterior(parent: THREE.Group): void {
@@ -1797,16 +2148,17 @@ export class ThreeSceneRenderer {
     this.airportGroup.add(g);
   }
 
-  private buildFuelFarm(): void {
+  private buildFuelFarm(cfg: AirportConfig): void {
+    const fx = getFuelFarmX(cfg);
     const g = new THREE.Group();
     const bund = new THREE.Mesh(
       new THREE.BoxGeometry(3.5, 0.12, 1.95),
       new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.85 })
     );
-    bund.position.set(36.0, 0.06, 6.05);
+    bund.position.set(fx, 0.06, 6.05);
     bund.receiveShadow = true;
     g.add(bund);
-    for (const tx of [35.25, 36.75]) {
+    for (const tx of [fx - 0.75, fx + 0.75]) {
       const tank = new THREE.Mesh(
         new THREE.CylinderGeometry(0.58, 0.58, 1.25, 18),
         new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 })
@@ -2002,21 +2354,38 @@ export class ThreeSceneRenderer {
     const activeSeq = Math.floor(engine.simTime * 6) % 4;
     this.approachLights.forEach((m, i) => m.color.set(activeSeq === 3 - i ? '#ffffff' : '#0284c7'));
 
-    // Sync visible 3D passenger facilities & terminal cutaway shell!
+    // Sync visible 3D passenger facilities & terminal cutaway shells!
+    const isMultiTerminal = engine.terminals.length > 1;
+    for (const tv of this.terminalVisuals) {
+      const tState = engine.terminals.find((t) => t.id === tv.id);
+      const unlocked = Boolean(tState?.unlocked);
+      tv.builtGroup.visible = unlocked;
+      tv.lockedPadGroup.visible = !unlocked;
+      tv.shellGroup.visible = unlocked && !this.interiorView;
+    }
+    for (const link of this.interTerminalLinks) {
+      const aOpen = Boolean(engine.terminals.find((t) => t.id === link.fromId)?.unlocked);
+      const bOpen = Boolean(engine.terminals.find((t) => t.id === link.toId)?.unlocked);
+      link.group.visible = aOpen && bOpen;
+      if (link.group.visible) {
+        const u = (Math.sin(engine.simTime * 0.95) + 1) * 0.5;
+        link.shuttle.position.x = link.x1 + (link.x2 - link.x1) * u;
+      }
+    }
     if (this.terminalShellGroup) {
       this.terminalShellGroup.visible = !this.interiorView;
     }
     if (this.facilityGroups.baggageHall) {
-      this.facilityGroups.baggageHall.visible = (engine.facilities.baggage_claim ?? 1) >= 2;
+      this.facilityGroups.baggageHall.visible = !isMultiTerminal && (engine.facilities.baggage_claim ?? 1) >= 2;
     }
     if (this.facilityGroups.dutyFree) {
-      this.facilityGroups.dutyFree.visible = !this.interiorView && (engine.facilities.duty_free ?? 0) >= 1;
+      this.facilityGroups.dutyFree.visible = !isMultiTerminal && !this.interiorView && (engine.facilities.duty_free ?? 0) >= 1;
     }
     if (this.facilityGroups.cafes) {
-      this.facilityGroups.cafes.visible = !this.interiorView && (engine.facilities.cafes ?? 0) >= 1;
+      this.facilityGroups.cafes.visible = !isMultiTerminal && !this.interiorView && (engine.facilities.cafes ?? 0) >= 1;
     }
     if (this.facilityGroups.lounges) {
-      this.facilityGroups.lounges.visible = !this.interiorView && (engine.facilities.lounges ?? 0) >= 1;
+      this.facilityGroups.lounges.visible = !isMultiTerminal && !this.interiorView && (engine.facilities.lounges ?? 0) >= 1;
     }
     if (this.facilityGroups.taxis) {
       this.facilityGroups.taxis.visible = (engine.facilities.taxis ?? 0) >= 1;
@@ -2299,24 +2668,73 @@ export class ThreeSceneRenderer {
       ctx.restore();
     }
 
+    // Locked multi-terminal expansion pad pills (always visible so players spot buyable concourses!)
+    if (engine.terminals.length > 1) {
+      for (const t of engine.terminals) {
+        if (t.unlocked) continue;
+        const sp = toScreen((t.xStart + t.xEnd) * 0.5, 2.2, 5.6);
+        if (!sp) continue;
+        const txt = `${t.id} · €${(t.unlockCost / 1000).toFixed(t.unlockCost % 1000 === 0 ? 0 : 1)}k`;
+        ctx.save();
+        ctx.font = '800 10.5px system-ui, sans-serif';
+        const tw = ctx.measureText(txt).width + 16;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(sp.x - tw / 2, sp.y - 10, tw, 20, 9);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, sp.x, sp.y + 0.5);
+        ctx.restore();
+      }
+    }
+
     // Crisp floating labels for Terminal Interior zones & Public Transport when Inside View is ON
     if (this.interiorView) {
-      const labels: Array<{ x: number; y: number; z: number; text: string; color: string }> = [
-        { x: 11.4, y: 0.95, z: 5.5, text: 'Baggage', color: '#f59e0b' },
-        { x: 15.6, y: 0.95, z: 4.9, text: 'Check-in', color: '#38bdf8' },
-        { x: 27.6, y: 0.95, z: 6.3, text: 'Gates', color: '#94a3b8' },
-      ];
-      if ((engine.facilities.duty_free ?? 0) >= 1) {
-        labels.push({ x: 19.45, y: 0.95, z: 5.1, text: 'Duty Free', color: '#c084fc' });
-      }
-      if ((engine.facilities.toilets ?? 0) >= 1) {
-        labels.push({ x: 21.9, y: 0.95, z: 4.8, text: 'Toilets', color: '#22d3ee' });
-      }
-      if ((engine.facilities.cafes ?? 0) >= 1) {
-        labels.push({ x: 24.7, y: 0.95, z: 5.1, text: 'Cafes', color: '#fb923c' });
-      }
-      if ((engine.facilities.lounges ?? 0) >= 1) {
-        labels.push({ x: 31.3, y: 0.95, z: 5.5, text: 'VIP Lounge', color: '#fbbf24' });
+      const labels: Array<{ x: number; y: number; z: number; text: string; color: string }> = [];
+      if (engine.terminals.length > 1) {
+        for (const t of engine.terminals) {
+          if (!t.unlocked) continue;
+          labels.push({
+            x: (t.xStart + t.xEnd) * 0.5,
+            y: 1.15,
+            z: 5.5,
+            text: t.shortLabel,
+            color: t.accentColor,
+          });
+        }
+        for (const link of this.interTerminalLinks) {
+          if (!link.group.visible) continue;
+          labels.push({
+            x: (link.x1 + link.x2) * 0.5,
+            y: 2.25,
+            z: 5.55,
+            text: 'SkyMetro',
+            color: '#38bdf8',
+          });
+        }
+      } else {
+        labels.push(
+          { x: 11.4, y: 0.95, z: 5.5, text: 'Baggage', color: '#f59e0b' },
+          { x: 15.6, y: 0.95, z: 4.9, text: 'Check-in', color: '#38bdf8' },
+          { x: 27.6, y: 0.95, z: 6.3, text: 'Gates', color: '#94a3b8' }
+        );
+        if ((engine.facilities.duty_free ?? 0) >= 1) {
+          labels.push({ x: 19.45, y: 0.95, z: 5.1, text: 'Duty Free', color: '#c084fc' });
+        }
+        if ((engine.facilities.toilets ?? 0) >= 1) {
+          labels.push({ x: 21.9, y: 0.95, z: 4.8, text: 'Toilets', color: '#22d3ee' });
+        }
+        if ((engine.facilities.cafes ?? 0) >= 1) {
+          labels.push({ x: 24.7, y: 0.95, z: 5.1, text: 'Cafes', color: '#fb923c' });
+        }
+        if ((engine.facilities.lounges ?? 0) >= 1) {
+          labels.push({ x: 31.3, y: 0.95, z: 5.5, text: 'VIP Lounge', color: '#fbbf24' });
+        }
       }
       if ((engine.facilities.public_transport ?? 0) >= 1) {
         labels.push({ x: 23.6, y: 1.9, z: 1.3, text: 'Express Rail', color: '#38bdf8' });

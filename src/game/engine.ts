@@ -57,6 +57,7 @@ import type {
   SimSpeed,
   SmokeParticle,
   StandState,
+  TerminalState,
   TimeMode,
   ToastMessage,
   UISnapshot,
@@ -110,6 +111,7 @@ export class GameEngine {
   private airportStates: Partial<Record<AirportId, AirportSaveState>> = {};
 
   // Active airport live state
+  public terminals: TerminalState[] = [];
   public stands: StandState[] = [];
   public facilities: Record<FacilityType, number> = getDefaultFacilities();
   public flights: Flight[] = [];
@@ -136,6 +138,17 @@ export class GameEngine {
   constructor(onSnapshot?: (snap: UISnapshot) => void) {
     this.onSnapshot = onSnapshot;
     this.hydrateFromSave();
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search).get('preview');
+      if (p && p in AIRPORT_CONFIGS) {
+        const pid = p as AirportId;
+        this.unlockedAirports = [...AIRPORT_ORDER];
+        this.currentAirportId = pid;
+        this.cash = 120000;
+        this.xp = 45000;
+        this.level = getLevelFromXp(this.xp);
+      }
+    }
     this.loadAirportState(this.currentAirportId);
     this.spawnInitialTraffic();
   }
@@ -146,6 +159,10 @@ export class GameEngine {
 
   private getDefaultAirportSave(id: AirportId): AirportSaveState {
     const cfg = AIRPORT_CONFIGS[id];
+    const terminalUnlocks: Record<string, boolean> = {};
+    for (const t of cfg.terminals) {
+      terminalUnlocks[t.id] = t.unlockedByDefault;
+    }
     const standUnlocks: Record<string, boolean> = {};
     const standAirBridges: Record<string, boolean> = {};
     const standSupervisors: Record<string, { unlocked: boolean; enabled: boolean }> = {};
@@ -159,6 +176,7 @@ export class GameEngine {
       vehicleCounts[type] = VEHICLE_SPECS[type].startCount;
     }
     return {
+      terminalUnlocks,
       standUnlocks,
       standAirBridges,
       standSupervisors,
@@ -168,6 +186,10 @@ export class GameEngine {
   }
 
   private snapshotCurrentAirportState(): void {
+    const terminalUnlocks: Record<string, boolean> = {};
+    for (const t of this.terminals) {
+      terminalUnlocks[t.id] = t.unlocked;
+    }
     const standUnlocks: Record<string, boolean> = {};
     const standAirBridges: Record<string, boolean> = {};
     const standSupervisors: Record<string, { unlocked: boolean; enabled: boolean }> = {};
@@ -183,6 +205,7 @@ export class GameEngine {
       vehicleCounts[type] = this.vehicles.filter((v) => v.type === type).length;
     }
     this.airportStates[this.currentAirportId] = {
+      terminalUnlocks,
       standUnlocks,
       standAirBridges,
       standSupervisors,
@@ -209,6 +232,17 @@ export class GameEngine {
       flightsHandled: st.standStats?.[s.id]?.flightsHandled ?? 0,
       revenueEarned: st.standStats?.[s.id]?.revenueEarned ?? 0,
     }));
+
+    this.terminals = cfg.terminals.map((t) => {
+      const termStands = this.stands.filter((s) => s.terminalId === t.id);
+      const anyUnlockedStand = termStands.some((s) => s.unlocked);
+      return {
+        ...t,
+        unlocked: Boolean(st.terminalUnlocks?.[t.id] ?? t.unlockedByDefault) || anyUnlockedStand,
+        standCount: termStands.length,
+        unlockedStandCount: termStands.filter((s) => s.unlocked).length,
+      };
+    });
 
     const defaults = getDefaultFacilities();
     this.facilities = { ...defaults, ...(st.facilities ?? {}) };
@@ -298,6 +332,9 @@ export class GameEngine {
   }
 
   public saveGame(): void {
+    if (import.meta.env.DEV && typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('preview')) {
+      return;
+    }
     this.snapshotCurrentAirportState();
     const data: SaveData = {
       version: 2,
@@ -537,6 +574,9 @@ export class GameEngine {
     for (const spec of FACILITY_SPECS) {
       cap += (this.facilities[spec.type] ?? 0) * spec.capacityPerLevel;
     }
+    for (const t of this.terminals) {
+      if (t.unlocked) cap += t.capacityBonus;
+    }
     return cap;
   }
 
@@ -561,7 +601,11 @@ export class GameEngine {
     }
     // VIP lounge bonus at Samedan / Dubai
     const cfg = this.getAirportConfig();
-    return Math.round(rate * this.passengersInTerminal * comfortFactor * cfg.payoutMult);
+    const termBonusPct = this.terminals.reduce(
+      (acc, t) => acc + (t.unlocked ? t.incomeBonusPct : 0),
+      0
+    );
+    return Math.round(rate * this.passengersInTerminal * comfortFactor * cfg.payoutMult * (1 + termBonusPct / 100));
   }
 
   public tick(realDt: number): void {
@@ -681,6 +725,14 @@ export class GameEngine {
       airlineLoyalty: { ...this.airlineLoyalty },
       airlineContracts: { ...this.airlineContracts },
       airlineStreaks: { ...this.airlineStreaks },
+      terminals: this.terminals.map((t) => {
+        const termStands = this.stands.filter((s) => s.terminalId === t.id);
+        return {
+          ...t,
+          standCount: termStands.length,
+          unlockedStandCount: termStands.filter((s) => s.unlocked).length,
+        };
+      }),
       stands: this.stands.map((s) => ({ ...s })),
       flights: this.flights.map((f) => ({
         ...f,
@@ -696,8 +748,12 @@ export class GameEngine {
 
   private countAffordableUpgrades(): number {
     let count = 0;
+    for (const t of this.terminals) {
+      if (!t.unlocked && this.cash >= t.unlockCost) count++;
+    }
     for (const s of this.stands) {
-      if (!s.unlocked && this.cash >= s.cost) count++;
+      const parentTerm = this.terminals.find((t) => t.id === s.terminalId);
+      if (!s.unlocked && (!parentTerm || parentTerm.unlocked) && this.cash >= s.cost) count++;
     }
     for (const f of FACILITY_SPECS) {
       const lv = this.facilities[f.type] ?? 0;
@@ -1687,9 +1743,32 @@ export class GameEngine {
     return true;
   }
 
+  public unlockTerminal(terminalId: string): boolean {
+    const t = this.terminals.find((term) => term.id === terminalId);
+    if (!t || t.unlocked || this.cash < t.unlockCost) return false;
+    this.cash -= t.unlockCost;
+    t.unlocked = true;
+    soundEngine.playLevelUp();
+    this.pushToast(
+      `${t.name} opened! (+${t.capacityBonus} pax${t.incomeBonusPct > 0 ? `, +${t.incomeBonusPct}% shop income` : ''})`,
+      'success'
+    );
+    this.saveGame();
+    this.markDirty();
+    return true;
+  }
+
   public unlockStand(standId: string): boolean {
     const s = this.stands.find((st) => st.id === standId);
-    if (!s || s.unlocked || this.cash < s.cost) return false;
+    if (!s || s.unlocked) return false;
+    const parentTerm = this.terminals.find((t) => t.id === s.terminalId);
+    if (parentTerm && !parentTerm.unlocked) {
+      soundEngine.playWarn();
+      this.pushToast(`Build ${parentTerm.name} before unlocking Stand ${s.id}!`, 'warn');
+      this.markDirty();
+      return false;
+    }
+    if (this.cash < s.cost) return false;
     this.cash -= s.cost;
     s.unlocked = true;
     soundEngine.playLevelUp();

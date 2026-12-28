@@ -167,6 +167,7 @@ export interface Flight {
 
 export interface StandSpec {
   id: string;
+  terminalId: string;
   wx: number;
   wy: number;
   maxSize: AircraftSize;
@@ -199,6 +200,26 @@ export interface RunwayGeometry {
   halfWidth: number;
 }
 
+export interface TerminalSpec {
+  id: string; // 'T1', 'T2', 'T3'
+  name: string;
+  shortLabel: string;
+  signText: string;
+  xStart: number;
+  xEnd: number;
+  accentColor: string;
+  unlockCost: number;
+  unlockedByDefault: boolean;
+  capacityBonus: number;
+  incomeBonusPct: number;
+}
+
+export interface TerminalState extends TerminalSpec {
+  unlocked: boolean;
+  standCount: number;
+  unlockedStandCount: number;
+}
+
 export interface AirportConfig {
   id: AirportId;
   icao: string;
@@ -225,6 +246,7 @@ export interface AirportConfig {
   apronEntries: number[];
   serviceRoadY: number;
   touchdownX: number;
+  terminals: TerminalSpec[];
   stands: StandSpec[];
   preferredSizes?: AircraftSize[];
 }
@@ -289,6 +311,7 @@ export interface ToastMessage {
 }
 
 export interface AirportSaveState {
+  terminalUnlocks?: Record<string, boolean>;
   standUnlocks: Record<string, boolean>;
   standAirBridges: Record<string, boolean>;
   standSupervisors: Record<string, { unlocked: boolean; enabled: boolean }>;
@@ -373,6 +396,7 @@ export interface UISnapshot {
   airlineLoyalty: Record<string, number>;
   airlineContracts: Record<string, number>;
   airlineStreaks: Record<string, number>;
+  terminals: TerminalState[];
   stands: StandState[];
   flights: Flight[];
   selectedFlightId: string | null;

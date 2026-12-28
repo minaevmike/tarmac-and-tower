@@ -51,6 +51,7 @@ interface ShopModalProps {
   onClose: () => void;
   onUnlockAirport: (id: AirportId) => void;
   onSwitchAirport: (id: AirportId) => void;
+  onUnlockTerminal: (id: string) => void;
   onUnlockStand: (id: string) => void;
   onBuyAirBridge: (id: string) => void;
   onBuySupervisor: (id: string) => void;
@@ -75,6 +76,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   onClose,
   onUnlockAirport,
   onSwitchAirport,
+  onUnlockTerminal,
   onUnlockStand,
   onBuyAirBridge,
   onBuySupervisor,
@@ -155,6 +157,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                           Up to {cfg.maxAircraftSize} · {AIRCRAFT_SIZE_META[cfg.maxAircraftSize].label}
                         </span>
                         <span className="jb-chip">{rwyLabel}</span>
+                        <span className="count-pill">
+                          {cfg.terminals.length} {cfg.terminals.length === 1 ? 'Terminal' : 'Terminals'}
+                        </span>
                       </div>
                       <div className="sc-desc">
                         {cfg.country} · {cfg.tagline} · <strong>{cfg.payoutMult}× pay</strong>
@@ -218,35 +223,52 @@ export const ShopModal: React.FC<ShopModalProps> = ({
 
               {snap.stands.map((s) => {
                 const sm = AIRCRAFT_SIZE_META[s.maxSize];
+                const parentTerm = snap.terminals.find((t) => t.id === s.terminalId);
+                const termLocked = Boolean(parentTerm && !parentTerm.unlocked);
                 return (
                 <div key={s.id} className="shop-card">
                   <div className="sc-info">
                     <div className="sc-title">
                       <strong>Stand {s.id}</strong>
+                      {snap.terminals.length > 1 && (
+                        <span className="count-pill">{s.terminalId}</span>
+                      )}
                       <span className={`size-chip size-${s.maxSize}`}>
                         Up to {s.maxSize} · {sm.label}
                       </span>
                       {s.airBridgeInstalled && <span className="jb-chip">Air Bridge (+30% speed)</span>}
                     </div>
                     <div className="sc-desc">
-                      {s.unlocked
-                        ? `Fits up to ${sm.label} (${sm.examples}) · ${
-                            s.supervisorUnlocked
-                              ? `Ramp Supervisor ${s.supervisorEnabled ? 'active' : 'paused'}`
-                              : 'Remote stand — upgrade with Air Bridge or Auto-Crew'
-                          }`
-                        : `Expand apron to serve up to ${sm.label} (${sm.examples})`}
+                      {termLocked && parentTerm
+                        ? `Requires ${parentTerm.name} to be built first`
+                        : s.unlocked
+                          ? `Fits up to ${sm.label} (${sm.examples}) · ${
+                              s.supervisorUnlocked
+                                ? `Ramp Supervisor ${s.supervisorEnabled ? 'active' : 'paused'}`
+                                : 'Remote stand — upgrade with Air Bridge or Auto-Crew'
+                            }`
+                          : `Expand apron to serve up to ${sm.label} (${sm.examples})`}
                     </div>
                   </div>
                   <div className="sc-actions multi-actions">
                     {!s.unlocked ? (
-                      <button
-                        className="buy-btn"
-                        disabled={snap.cash < s.cost}
-                        onClick={() => onUnlockStand(s.id)}
-                      >
-                        Unlock · €{s.cost.toLocaleString()}
-                      </button>
+                      termLocked && parentTerm ? (
+                        <button
+                          className="buy-btn"
+                          disabled={snap.cash < parentTerm.unlockCost}
+                          onClick={() => onUnlockTerminal(parentTerm.id)}
+                        >
+                          Build {parentTerm.id} · €{parentTerm.unlockCost.toLocaleString()}
+                        </button>
+                      ) : (
+                        <button
+                          className="buy-btn"
+                          disabled={snap.cash < s.cost}
+                          onClick={() => onUnlockStand(s.id)}
+                        >
+                          Unlock · €{s.cost.toLocaleString()}
+                        </button>
+                      )
                     ) : (
                       <>
                         {!s.airBridgeInstalled && (
@@ -298,6 +320,41 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   </div>
                 </div>
               </div>
+
+              {snap.terminals.length > 1 && (
+                <>
+                  <div className="section-label">Airport Terminals ({snap.terminals.filter((t) => t.unlocked).length}/{snap.terminals.length} Built)</div>
+                  {snap.terminals.map((t) => (
+                    <div key={t.id} className={`shop-card ${t.unlocked ? 'highlight' : ''}`}>
+                      <div className="sc-info">
+                        <div className="sc-title">
+                          <span className="iata-chip" style={{ background: t.accentColor }}>{t.id}</span>
+                          <strong>{t.name}</strong>
+                          <span className="count-pill">{t.unlockedStandCount}/{t.standCount} Stands</span>
+                        </div>
+                        <div className="sc-desc">
+                          {t.capacityBonus > 0 ? `+${t.capacityBonus} pax capacity` : 'Main concourse hub'}
+                          {t.incomeBonusPct > 0 ? ` · +${t.incomeBonusPct}% terminal shop income` : ''}
+                          {t.unlocked ? ' · Connected via SkyMetro' : ' · Unlocks expansion stands & SkyMetro link'}
+                        </div>
+                      </div>
+                      <div className="sc-actions">
+                        {t.unlocked ? (
+                          <span className="maxed-pill"><Check size={14} /> Open</span>
+                        ) : (
+                          <button
+                            className="buy-btn"
+                            disabled={snap.cash < t.unlockCost}
+                            onClick={() => onUnlockTerminal(t.id)}
+                          >
+                            Build · €{t.unlockCost.toLocaleString()}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
 
               {FACILITY_SPECS.map((spec) => {
                 const lv = snap.facilities[spec.type] ?? spec.startLevel;
