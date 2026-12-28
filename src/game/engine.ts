@@ -1,5 +1,6 @@
 import {
-  AIRPORT,
+  AIRPORT_CONFIGS,
+  AIRPORT_ORDER,
   buildApproachPath,
   buildLandingRolloutPath,
   buildPushbackPath,
@@ -11,16 +12,19 @@ import {
   buildWaitStandPath,
   chooseRunwayExitX,
   getVehicleHomePos,
-} from './airport';
+} from './airports';
 import { soundEngine } from './audio';
 import {
   AIRCRAFT_SPECS,
+  AIRLINE_CONTRACT_TIERS,
+  AIRLINE_INVEST_GAIN,
   AIRLINE_MAP,
   AIRLINE_SPECS,
   CREW_SPEED_COSTS,
   CREW_SPEED_MAX_LEVEL,
+  FACILITY_MAP,
+  FACILITY_SPECS,
   SERVICE_META,
-  STAND_SPECS,
   STARTING_CASH,
   SUPERVISOR_COST,
   TOWER_ASSISTANT_COST,
@@ -28,15 +32,23 @@ import {
   VEHICLE_ORDER,
   VEHICLE_SPECS,
   canFitStand,
+  getAirlineInvestCost,
   getAirlineLoyaltyTier,
   getCrewSpeedMultiplier,
+  getDefaultFacilities,
+  getFacilityUpgradeCost,
   getLevelFromXp,
   getVehiclePurchaseCost,
   getXpThresholdForLevel,
 } from './data';
+import { pickRealFlightSchedule } from './schedules';
 import { clearSave, loadSave, writeSave } from './storage';
 import type {
   AircraftSize,
+  AirportConfig,
+  AirportId,
+  AirportSaveState,
+  FacilityType,
   Flight,
   FloatingPopup,
   SaveData,
@@ -48,7 +60,6 @@ import type {
   TimeMode,
   ToastMessage,
   UISnapshot,
-  Vec2,
   Vehicle,
   VehicleType,
 } from './types';
@@ -83,59 +94,146 @@ export class GameEngine {
   public paused = false;
   public simSpeed: SimSpeed = 1;
   public timeMode: TimeMode = 'auto';
-  public timeOfDay = 0.24; // warm morning daylight
+  public timeOfDay = 0.24;
   public crewSpeedLevel = 1;
   public towerAssistantUnlocked = false;
   public towerAssistantEnabled = false;
   public unlockedAirlines: string[] = ['OS', 'LH'];
   public airlineLoyalty: Record<string, number> = { OS: 0, LH: 0 };
+  public airlineContracts: Record<string, number> = {};
+  public airlineStreaks: Record<string, number> = {};
 
+  // Multi-airport progression
+  public currentAirportId: AirportId = 'INN';
+  public unlockedAirports: AirportId[] = ['INN'];
+  public airportVersion = 1; // incremented on airport switch to trigger 3D rebuild
+  private airportStates: Partial<Record<AirportId, AirportSaveState>> = {};
+
+  // Active airport live state
   public stands: StandState[] = [];
+  public facilities: Record<FacilityType, number> = getDefaultFacilities();
   public flights: Flight[] = [];
   public vehicles: Vehicle[] = [];
   public popups: FloatingPopup[] = [];
   public particles: SmokeParticle[] = [];
   public toasts: ToastMessage[] = [];
 
+  // Passenger economy
+  public passengersInTerminal = 28;
+  private paxIncomeTimer = 8.0;
+
   public selectedFlightId: string | null = null;
-  public simTime = 0; // accumulated animated time (seconds)
+  public selectedStandId: string | null = null;
+  public simTime = 0;
 
   private spawnTimer = 3.5;
   private saveTimer = 0;
   private supervisorTimer = 0;
   private towerTimer = 0;
-  private flightNumCounter = 412;
   private onSnapshot?: (snap: UISnapshot) => void;
   private snapshotDirty = true;
 
   constructor(onSnapshot?: (snap: UISnapshot) => void) {
     this.onSnapshot = onSnapshot;
-    this.initDefaultState();
     this.hydrateFromSave();
+    this.loadAirportState(this.currentAirportId);
     this.spawnInitialTraffic();
   }
 
-  private initDefaultState(): void {
-    this.stands = STAND_SPECS.map((s) => ({
+  public getAirportConfig(): AirportConfig {
+    return AIRPORT_CONFIGS[this.currentAirportId];
+  }
+
+  private getDefaultAirportSave(id: AirportId): AirportSaveState {
+    const cfg = AIRPORT_CONFIGS[id];
+    const standUnlocks: Record<string, boolean> = {};
+    const standAirBridges: Record<string, boolean> = {};
+    const standSupervisors: Record<string, { unlocked: boolean; enabled: boolean }> = {};
+    for (const s of cfg.stands) {
+      standUnlocks[s.id] = s.unlockedByDefault;
+      standAirBridges[s.id] = s.jetbridge;
+      standSupervisors[s.id] = { unlocked: false, enabled: false };
+    }
+    const vehicleCounts = {} as Record<VehicleType, number>;
+    for (const type of VEHICLE_ORDER) {
+      vehicleCounts[type] = VEHICLE_SPECS[type].startCount;
+    }
+    return {
+      standUnlocks,
+      standAirBridges,
+      standSupervisors,
+      vehicleCounts,
+      facilities: getDefaultFacilities(),
+    };
+  }
+
+  private snapshotCurrentAirportState(): void {
+    const standUnlocks: Record<string, boolean> = {};
+    const standAirBridges: Record<string, boolean> = {};
+    const standSupervisors: Record<string, { unlocked: boolean; enabled: boolean }> = {};
+    const standStats: Record<string, { flightsHandled: number; revenueEarned: number }> = {};
+    for (const s of this.stands) {
+      standUnlocks[s.id] = s.unlocked;
+      standAirBridges[s.id] = s.airBridgeInstalled;
+      standSupervisors[s.id] = { unlocked: s.supervisorUnlocked, enabled: s.supervisorEnabled };
+      standStats[s.id] = { flightsHandled: s.flightsHandled, revenueEarned: Math.round(s.revenueEarned) };
+    }
+    const vehicleCounts = {} as Record<VehicleType, number>;
+    for (const type of VEHICLE_ORDER) {
+      vehicleCounts[type] = this.vehicles.filter((v) => v.type === type).length;
+    }
+    this.airportStates[this.currentAirportId] = {
+      standUnlocks,
+      standAirBridges,
+      standSupervisors,
+      standStats,
+      vehicleCounts,
+      facilities: { ...this.facilities },
+    };
+  }
+
+  private loadAirportState(id: AirportId): void {
+    this.currentAirportId = id;
+    const cfg = AIRPORT_CONFIGS[id];
+    const st = this.airportStates[id] ?? this.getDefaultAirportSave(id);
+    this.airportStates[id] = st;
+
+    this.stands = cfg.stands.map((s) => ({
       ...s,
-      unlocked: s.unlockedByDefault,
-      supervisorUnlocked: false,
-      supervisorEnabled: false,
+      unlocked: Boolean(st.standUnlocks?.[s.id] ?? s.unlockedByDefault),
+      airBridgeInstalled: Boolean(st.standAirBridges?.[s.id] ?? s.jetbridge),
+      supervisorUnlocked: Boolean(st.standSupervisors?.[s.id]?.unlocked),
+      supervisorEnabled: Boolean(st.standSupervisors?.[s.id]?.enabled),
       occupiedBy: null,
       reservedBy: null,
+      flightsHandled: st.standStats?.[s.id]?.flightsHandled ?? 0,
+      revenueEarned: st.standStats?.[s.id]?.revenueEarned ?? 0,
     }));
+
+    const defaults = getDefaultFacilities();
+    this.facilities = { ...defaults, ...(st.facilities ?? {}) };
 
     this.vehicles = [];
     for (const type of VEHICLE_ORDER) {
       const spec = VEHICLE_SPECS[type];
-      for (let i = 0; i < spec.startCount; i++) {
-        this.vehicles.push(this.createVehicle(type, i));
+      const count = Math.min(spec.maxCount, Math.max(spec.startCount, st.vehicleCounts?.[type] ?? spec.startCount));
+      for (let i = 0; i < count; i++) {
+        this.vehicles.push(this.createVehicle(cfg, type, i));
       }
     }
+
+    this.flights = [];
+    this.popups = [];
+    this.particles = [];
+    this.selectedFlightId = null;
+    this.selectedStandId = null;
+    this.passengersInTerminal = Math.max(24, this.stands.filter((s) => s.unlocked).length * 22);
+    this.paxIncomeTimer = 6.5;
+    this.airportVersion++;
   }
 
-  private createVehicle(type: VehicleType, index: number): Vehicle {
-    const home = getVehicleHomePos(type, index);
+  private createVehicle(cfg: AirportConfig, type: VehicleType, index: number): Vehicle {
+    const home = getVehicleHomePos(cfg, type, index);
     return {
       id: uid(`v_${type}`),
       type,
@@ -165,51 +263,44 @@ export class GameEngine {
         ? save.unlockedAirlines
         : ['OS', 'LH'];
     this.airlineLoyalty = save.airlineLoyalty ?? { OS: 0, LH: 0 };
+    this.airlineContracts = save.airlineContracts ?? {};
+    this.airlineStreaks = save.airlineStreaks ?? {};
     this.crewSpeedLevel = Math.min(CREW_SPEED_MAX_LEVEL, Math.max(1, save.crewSpeedLevel ?? 1));
     this.towerAssistantUnlocked = Boolean(save.towerAssistantUnlocked);
     this.towerAssistantEnabled = Boolean(save.towerAssistantEnabled);
     this.timeMode = save.timeMode ?? 'auto';
     soundEngine.muted = Boolean(save.muted);
 
-    for (const stand of this.stands) {
-      if (save.standUnlocks?.[stand.id]) {
-        stand.unlocked = true;
+    if (save.version === 2) {
+      this.unlockedAirports =
+        Array.isArray(save.unlockedAirports) && save.unlockedAirports.length > 0
+          ? save.unlockedAirports.filter((id) => id in AIRPORT_CONFIGS)
+          : ['INN'];
+      this.currentAirportId =
+        save.currentAirportId && save.currentAirportId in AIRPORT_CONFIGS
+          ? save.currentAirportId
+          : 'INN';
+      this.airportStates = save.airports ?? {};
+    } else {
+      // Seamless migration from v1 Innsbruck save
+      this.unlockedAirports = ['INN'];
+      this.currentAirportId = 'INN';
+      const innState = this.getDefaultAirportSave('INN');
+      if (save.standUnlocks) innState.standUnlocks = { ...innState.standUnlocks, ...save.standUnlocks };
+      if (save.standSupervisors) {
+        innState.standSupervisors = { ...innState.standSupervisors, ...save.standSupervisors };
       }
-      const sup = save.standSupervisors?.[stand.id];
-      if (sup) {
-        stand.supervisorUnlocked = sup.unlocked;
-        stand.supervisorEnabled = sup.enabled;
+      if (save.vehicleCounts) {
+        innState.vehicleCounts = { ...innState.vehicleCounts, ...save.vehicleCounts };
       }
-    }
-
-    if (save.vehicleCounts) {
-      this.vehicles = [];
-      for (const type of VEHICLE_ORDER) {
-        const spec = VEHICLE_SPECS[type];
-        const count = Math.min(
-          spec.maxCount,
-          Math.max(spec.startCount, save.vehicleCounts[type] ?? spec.startCount)
-        );
-        for (let i = 0; i < count; i++) {
-          this.vehicles.push(this.createVehicle(type, i));
-        }
-      }
+      this.airportStates = { INN: innState };
     }
   }
 
   public saveGame(): void {
-    const standUnlocks: Record<string, boolean> = {};
-    const standSupervisors: Record<string, { unlocked: boolean; enabled: boolean }> = {};
-    for (const s of this.stands) {
-      standUnlocks[s.id] = s.unlocked;
-      standSupervisors[s.id] = { unlocked: s.supervisorUnlocked, enabled: s.supervisorEnabled };
-    }
-    const vehicleCounts = {} as Record<VehicleType, number>;
-    for (const type of VEHICLE_ORDER) {
-      vehicleCounts[type] = this.vehicles.filter((v) => v.type === type).length;
-    }
+    this.snapshotCurrentAirportState();
     const data: SaveData = {
-      version: 1,
+      version: 2,
       cash: Math.round(this.cash),
       xp: Math.round(this.xp),
       level: this.level,
@@ -217,9 +308,11 @@ export class GameEngine {
       totalEarned: Math.round(this.totalEarned),
       unlockedAirlines: [...this.unlockedAirlines],
       airlineLoyalty: { ...this.airlineLoyalty },
-      standUnlocks,
-      standSupervisors,
-      vehicleCounts,
+      airlineContracts: { ...this.airlineContracts },
+      airlineStreaks: { ...this.airlineStreaks },
+      currentAirportId: this.currentAirportId,
+      unlockedAirports: [...this.unlockedAirports],
+      airports: { ...this.airportStates },
       crewSpeedLevel: this.crewSpeedLevel,
       towerAssistantUnlocked: this.towerAssistantUnlocked,
       towerAssistantEnabled: this.towerAssistantEnabled,
@@ -243,22 +336,35 @@ export class GameEngine {
     this.towerAssistantEnabled = false;
     this.unlockedAirlines = ['OS', 'LH'];
     this.airlineLoyalty = { OS: 0, LH: 0 };
-    this.flights = [];
-    this.popups = [];
-    this.particles = [];
+    this.airlineContracts = {};
+    this.airlineStreaks = {};
+    this.unlockedAirports = ['INN'];
+    this.airportStates = {};
     this.toasts = [];
-    this.selectedFlightId = null;
-    this.initDefaultState();
+    this.loadAirportState('INN');
     this.spawnInitialTraffic();
     this.pushToast('Airport progress reset to a fresh Innsbruck day.', 'info');
     this.markDirty();
   }
 
   private spawnInitialTraffic(): void {
-    // Immediate welcoming arrival: Austrian Airlines banking smoothly onto RWY 08 final
-    const f1 = this.createFlight('OS', 'dh8d');
+    const cfg = this.getAirportConfig();
+    const defaultAirline = cfg.id === 'SMV' ? 'LX' : cfg.id === 'DXB' ? 'EK' : cfg.id === 'AMS' ? 'KL' : cfg.id === 'JFK' ? 'DL' : 'OS';
+    const useAirline = this.unlockedAirlines.includes(defaultAirline) ? defaultAirline : this.unlockedAirlines[0];
+    const defaultAircraft =
+      cfg.id === 'SMV'
+        ? 'pc24'
+        : cfg.id === 'DXB'
+          ? 'b789'
+          : cfg.id === 'JFK'
+            ? 'a320n'
+            : cfg.id === 'ZRH'
+              ? 'e190'
+              : 'dh8d';
+
+    const f1 = this.createFlight(useAirline, defaultAircraft);
     const holdCx = -9.5;
-    const holdCy = AIRPORT.runwayY + 4.4;
+    const holdCy = cfg.landingRwy.startY + 4.4;
     const holdRx = 7.6;
     const holdRy = 4.4;
     f1.holdPhase = -Math.PI * 0.72;
@@ -267,21 +373,22 @@ export class GameEngine {
     f1.z = 3.6;
     f1.heading = Math.atan2(Math.cos(f1.holdPhase) * holdRy, -Math.sin(f1.holdPhase) * holdRx);
     f1.bank = 0.28;
-    f1.waypoints = buildApproachPath();
+    f1.waypoints = buildApproachPath(cfg);
     this.flights.push(f1);
     this.selectedFlightId = f1.id;
-
-    // A second arrival follows gently behind after a few seconds
     this.spawnTimer = 8.0;
   }
 
   private createFlight(forceAirline?: string, forceAircraft?: string): Flight {
+    const cfg = this.getAirportConfig();
     const unlockedStands = this.stands.filter((s) => s.unlocked);
-    const maxUnlockedSize: AircraftSize = unlockedStands.some((s) => s.maxSize === 'L')
-      ? 'L'
-      : unlockedStands.some((s) => s.maxSize === 'M')
-        ? 'M'
-        : 'S';
+    const sizeOrder: AircraftSize[] = ['XS', 'S', 'M', 'L', 'XL'];
+    let maxUnlockedSize: AircraftSize = 'S';
+    for (const s of unlockedStands) {
+      if (sizeOrder.indexOf(s.maxSize) > sizeOrder.indexOf(maxUnlockedSize)) {
+        maxUnlockedSize = s.maxSize;
+      }
+    }
 
     let airlineIata = forceAirline;
     if (!airlineIata) {
@@ -290,54 +397,93 @@ export class GameEngine {
         if (!spec) return false;
         return spec.allowedAircraft.some((aid) => canFitStand(AIRCRAFT_SPECS[aid].size, maxUnlockedSize));
       });
-      airlineIata = candidates.length > 0
-        ? candidates[Math.floor(Math.random() * candidates.length)]
-        : 'OS';
+      if (candidates.length > 0) {
+        // Weight airline arrival frequency by Relationship Tier + Contract Level
+        const weighted = candidates.map((iata) => {
+          const tierInfo = getAirlineLoyaltyTier(this.airlineLoyalty[iata] ?? 0);
+          const cLv = this.airlineContracts[iata] ?? 0;
+          const cMult = AIRLINE_CONTRACT_TIERS[cLv]?.trafficMult ?? 1.0;
+          return { iata, w: tierInfo.trafficWeight * cMult };
+        });
+        const totalW = weighted.reduce((acc, item) => acc + item.w, 0);
+        let pick = Math.random() * totalW;
+        airlineIata = weighted[0].iata;
+        for (const item of weighted) {
+          pick -= item.w;
+          if (pick <= 0) {
+            airlineIata = item.iata;
+            break;
+          }
+        }
+      } else {
+        airlineIata = 'OS';
+      }
     }
 
     const airline = AIRLINE_MAP[airlineIata] ?? AIRLINE_SPECS[0];
     let aircraftId = forceAircraft;
-    if (!aircraftId) {
+    if (!aircraftId || !AIRCRAFT_SPECS[aircraftId] || !canFitStand(AIRCRAFT_SPECS[aircraftId].size, maxUnlockedSize)) {
       const compatible = airline.allowedAircraft.filter((aid) =>
         canFitStand(AIRCRAFT_SPECS[aid].size, maxUnlockedSize)
       );
-      aircraftId = compatible.length > 0
-        ? compatible[Math.floor(Math.random() * compatible.length)]
-        : 'dh8d';
+      if (compatible.length > 0) {
+        // Favor larger iconic planes slightly on bigger hubs
+        const preferred = cfg.preferredSizes
+          ? compatible.filter((aid) => cfg.preferredSizes!.includes(AIRCRAFT_SPECS[aid].size))
+          : compatible;
+        const pool = preferred.length > 0 ? preferred : compatible;
+        aircraftId = pool[Math.floor(Math.random() * pool.length)];
+      } else {
+        aircraftId = maxUnlockedSize === 'XS' ? 'pc24' : 'dh8d';
+      }
     }
 
     const aircraft = AIRCRAFT_SPECS[aircraftId];
-    const origin = airline.routes[Math.floor(Math.random() * airline.routes.length)];
-    const num = this.flightNumCounter++;
+    const activeNums = new Set(this.flights.map((fl) => fl.flightNumber));
+    const sched = pickRealFlightSchedule(cfg.id, airline.iata, activeNums, airline.routes);
+    const origin = sched.origin;
     const loyalty = this.airlineLoyalty[airline.iata] ?? 0;
-    const { bonusPct } = getAirlineLoyaltyTier(loyalty);
+    const tierInfo = getAirlineLoyaltyTier(loyalty);
+    const cLv = this.airlineContracts[airline.iata] ?? 0;
+    const contractBonusPct = AIRLINE_CONTRACT_TIERS[cLv]?.bonusPct ?? 0;
     const cargoBonus = airline.isCargo ? 1.15 : 1.0;
+    const loadFactor = 0.72 + Math.random() * 0.24;
+    const pax = airline.isCargo ? 0 : Math.max(4, Math.round(aircraft.paxCapacity * loadFactor));
 
     return {
       id: uid('flt'),
-      flightNumber: `${airline.iata}${num}`,
+      flightNumber: sched.inbound,
+      outboundFlightNumber: sched.outbound,
       airlineIata: airline.iata,
       aircraftId: aircraft.id,
       size: aircraft.size,
+      pax,
       origin,
       destination: origin,
       isCargo: Boolean(airline.isCargo),
       state: 'APPROACHING',
-      x: AIRPORT.approachStartX,
-      y: AIRPORT.runwayY,
+      x: -16.0,
+      y: cfg.landingRwy.startY + 4.4,
       z: 3.8,
       heading: 0,
       speed: 2.25,
-      waypoints: buildApproachPath(),
+      waypoints: buildApproachPath(cfg),
       standId: null,
       runwayClearLanding: false,
       runwayClearTakeoff: false,
       services: [],
       serviceTimer: 0,
-      turnaroundTarget: aircraft.turnaroundTarget,
+      turnaroundTarget: aircraft.turnaroundTarget + tierInfo.slaGraceSec,
       onTimeBonusLost: false,
-      basePayout: Math.round(aircraft.payout * cargoBonus * (1 + bonusPct / 100)),
-      xpReward: aircraft.xp,
+      delaySeconds: 0,
+      delayPenaltyCash: 0,
+      delayPenaltyRel: 0,
+      delayWarnedMinor: false,
+      delayWarnedSevere: false,
+      basePayout: Math.round(
+        aircraft.payout * cfg.payoutMult * cargoBonus * (1 + (tierInfo.bonusPct + contractBonusPct) / 100)
+      ),
+      xpReward: Math.round(aircraft.xp * (0.9 + cfg.payoutMult * 0.2)),
       propAngle: 0,
       approachTime: 0,
       waitingAlert: false,
@@ -360,15 +506,66 @@ export class GameEngine {
     }
   }
 
-  public isRunwayOccupied(): { occupied: boolean; owner: Flight | null } {
-    const owner = this.flights.find((f) => f.state === 'LANDING' || f.state === 'TAKEOFF') ?? null;
+  public isLandingRunwayOccupied(): { occupied: boolean; owner: Flight | null } {
+    const cfg = this.getAirportConfig();
+    const owner =
+      this.flights.find((f) =>
+        cfg.runwayConfig === 'parallel'
+          ? f.state === 'LANDING'
+          : f.state === 'LANDING' || f.state === 'TAKEOFF'
+      ) ?? null;
     return { occupied: owner !== null, owner };
+  }
+
+  public isTakeoffRunwayOccupied(): { occupied: boolean; owner: Flight | null } {
+    const cfg = this.getAirportConfig();
+    const owner =
+      this.flights.find((f) =>
+        cfg.runwayConfig === 'parallel'
+          ? f.state === 'TAKEOFF'
+          : f.state === 'LANDING' || f.state === 'TAKEOFF'
+      ) ?? null;
+    return { occupied: owner !== null, owner };
+  }
+
+  public isRunwayOccupied(): { occupied: boolean; owner: Flight | null } {
+    return this.isLandingRunwayOccupied();
+  }
+
+  public getPassengerCapacity(): number {
+    let cap = 120;
+    for (const spec of FACILITY_SPECS) {
+      cap += (this.facilities[spec.type] ?? 0) * spec.capacityPerLevel;
+    }
+    return cap;
+  }
+
+  public getComfortPct(): number {
+    const cap = this.getPassengerCapacity();
+    let baseComfort = 68;
+    for (const spec of FACILITY_SPECS) {
+      baseComfort += (this.facilities[spec.type] ?? 0) * spec.comfortPerLevel;
+    }
+    const crowdPenalty =
+      this.passengersInTerminal > cap
+        ? Math.min(35, Math.round(((this.passengersInTerminal - cap) / Math.max(1, cap)) * 55))
+        : 0;
+    return Math.max(45, Math.min(100, baseComfort - crowdPenalty));
+  }
+
+  public getPassiveIncomePerCycle(): number {
+    const comfortFactor = 0.65 + (this.getComfortPct() / 100) * 0.55;
+    let rate = 0;
+    for (const spec of FACILITY_SPECS) {
+      rate += (this.facilities[spec.type] ?? 0) * spec.incomePerPax;
+    }
+    // VIP lounge bonus at Samedan / Dubai
+    const cfg = this.getAirportConfig();
+    return Math.round(rate * this.passengersInTerminal * comfortFactor * cfg.payoutMult);
   }
 
   public tick(realDt: number): void {
     const clampedRealDt = Math.min(realDt, 0.05);
-
-    // UI popups and toasts always animate smoothly even when paused
     this.updatePopupsAndToasts(clampedRealDt);
 
     if (this.paused) {
@@ -379,7 +576,6 @@ export class GameEngine {
     const dt = clampedRealDt * this.simSpeed;
     this.simTime += dt;
 
-    // Gentle day/golden-hour/night cycle (~6 minutes real time at 1x)
     if (this.timeMode === 'auto') {
       this.timeOfDay = (this.timeOfDay + dt * 0.0028) % 1;
     }
@@ -387,9 +583,9 @@ export class GameEngine {
     this.updateSpawner(dt);
     this.updateFlights(dt);
     this.updateVehicles(dt);
+    this.updatePassengers(dt);
     this.updateAutomation(dt);
 
-    // Periodic autosave
     this.saveTimer += clampedRealDt;
     if (this.saveTimer >= 5.0) {
       this.saveTimer = 0;
@@ -399,16 +595,52 @@ export class GameEngine {
     this.snapshotDirty = true;
   }
 
+  private updatePassengers(dt: number): void {
+    // Anchor terminal population gently to active parked/ground traffic so airport feels vibrant
+    const activeStandPax = this.flights
+      .filter((f) => f.state === 'SERVICING' || f.state === 'TAXI_IN' || f.state === 'WAIT_STAND')
+      .reduce((acc, f) => acc + (f.isCargo ? 0 : Math.round(f.pax * 0.55)), 0);
+    const unlockedCount = this.stands.filter((s) => s.unlocked).length;
+    const targetPax = Math.max(20 + unlockedCount * 12, activeStandPax + 18 + (this.facilities.public_transport ?? 0) * 14);
+    this.passengersInTerminal += (targetPax - this.passengersInTerminal) * Math.min(1, dt * 0.14);
+
+    // Periodic cozy terminal revenue (Duty Free, Cafes, Taxis, Parking, Lounges)
+    this.paxIncomeTimer -= dt;
+    if (this.paxIncomeTimer <= 0) {
+      this.paxIncomeTimer = 8.0;
+      const income = this.getPassiveIncomePerCycle();
+      if (income > 0) {
+        this.cash += income;
+        this.totalEarned += income;
+        this.popups.push({
+          id: uid('pop'),
+          x: 20.8,
+          y: 5.4,
+          z: 2.8,
+          text: `+€${income.toLocaleString()}`,
+          subText: 'TERMINAL SHOPS',
+          color: '#7dd3fc',
+          age: 0,
+          maxAge: 2.2,
+        });
+      }
+    }
+  }
+
   public emitSnapshot(): void {
     this.snapshotDirty = false;
     if (!this.onSnapshot) return;
-    const { occupied, owner } = this.isRunwayOccupied();
+    const cfg = this.getAirportConfig();
+    const lRwy = this.isLandingRunwayOccupied();
+    const tRwy = this.isTakeoffRunwayOccupied();
     const vehicleSummary = {} as Record<VehicleType, { total: number; idle: number; busy: number }>;
     for (const type of VEHICLE_ORDER) {
       const list = this.vehicles.filter((v) => v.type === type);
       const idle = list.filter((v) => v.state === 'idle').length;
       vehicleSummary[type] = { total: list.length, idle, busy: list.length - idle };
     }
+
+    const cycleIncome = this.getPassiveIncomePerCycle();
 
     this.onSnapshot({
       cash: Math.round(this.cash),
@@ -423,19 +655,39 @@ export class GameEngine {
       timeMode: this.timeMode,
       timeOfDay: this.getEffectiveTimeOfDay(),
       muted: soundEngine.muted,
-      runwayOccupied: occupied,
-      runwayOwnerLabel: owner ? owner.flightNumber : null,
+      currentAirportId: this.currentAirportId,
+      airportName: cfg.name,
+      airportShortName: cfg.shortName,
+      airportIcao: cfg.icao,
+      unlockedAirports: [...this.unlockedAirports],
+      runwayConfig: cfg.runwayConfig,
+      landingRwyLabel: cfg.landingRwyLabel,
+      takeoffRwyLabel: cfg.takeoffRwyLabel,
+      landingRwyBusy: lRwy.occupied,
+      landingRwyOwnerLabel: lRwy.owner ? lRwy.owner.flightNumber : null,
+      takeoffRwyBusy: tRwy.occupied,
+      takeoffRwyOwnerLabel: tRwy.owner ? tRwy.owner.flightNumber : null,
+      runwayOccupied: lRwy.occupied,
+      runwayOwnerLabel: lRwy.owner ? lRwy.owner.flightNumber : null,
+      passengersInTerminal: Math.round(this.passengersInTerminal),
+      passengerCapacity: this.getPassengerCapacity(),
+      comfortPct: this.getComfortPct(),
+      passiveIncomePerMin: Math.round(cycleIncome * (60 / 8)),
+      facilities: { ...this.facilities },
       crewSpeedLevel: this.crewSpeedLevel,
       towerAssistantUnlocked: this.towerAssistantUnlocked,
       towerAssistantEnabled: this.towerAssistantEnabled,
       unlockedAirlines: [...this.unlockedAirlines],
       airlineLoyalty: { ...this.airlineLoyalty },
+      airlineContracts: { ...this.airlineContracts },
+      airlineStreaks: { ...this.airlineStreaks },
       stands: this.stands.map((s) => ({ ...s })),
       flights: this.flights.map((f) => ({
         ...f,
         services: f.services.map((t) => ({ ...t })),
       })),
       selectedFlightId: this.selectedFlightId,
+      selectedStandId: this.selectedStandId,
       vehicleSummary,
       toasts: this.toasts.map((t) => ({ ...t })),
       affordableCount: this.countAffordableUpgrades(),
@@ -447,22 +699,32 @@ export class GameEngine {
     for (const s of this.stands) {
       if (!s.unlocked && this.cash >= s.cost) count++;
     }
+    for (const f of FACILITY_SPECS) {
+      const lv = this.facilities[f.type] ?? 0;
+      if (lv < f.maxLevel && this.cash >= getFacilityUpgradeCost(f.type, lv)) count++;
+    }
     for (const type of VEHICLE_ORDER) {
       const spec = VEHICLE_SPECS[type];
       const cur = this.vehicles.filter((v) => v.type === type).length;
       if (cur < spec.maxCount && this.cash >= getVehiclePurchaseCost(type, cur)) count++;
     }
-    for (const airline of AIRLINE_SPECS) {
-      if (
-        !this.unlockedAirlines.includes(airline.iata) &&
-        this.level >= airline.minLevel &&
-        this.cash >= airline.unlockCost
-      ) {
+    for (const id of AIRPORT_ORDER) {
+      const cfg = AIRPORT_CONFIGS[id];
+      if (!this.unlockedAirports.includes(id) && this.level >= cfg.minLevel && this.cash >= cfg.unlockCost) {
         count++;
       }
     }
     if (this.crewSpeedLevel < CREW_SPEED_MAX_LEVEL && this.cash >= CREW_SPEED_COSTS[this.crewSpeedLevel]) {
       count++;
+    }
+    for (const iata of this.unlockedAirlines) {
+      const pts = this.airlineLoyalty[iata] ?? 0;
+      const tierInfo = getAirlineLoyaltyTier(pts);
+      const cLv = this.airlineContracts[iata] ?? 0;
+      if (cLv < AIRLINE_CONTRACT_TIERS.length - 1) {
+        const nextC = AIRLINE_CONTRACT_TIERS[cLv + 1];
+        if (tierInfo.tier >= nextC.minTier && this.cash >= nextC.cost) count++;
+      }
     }
     return count;
   }
@@ -474,7 +736,7 @@ export class GameEngine {
 
   private updateSpawner(dt: number): void {
     const unlockedCount = this.stands.filter((s) => s.unlocked).length;
-    const maxFlights = Math.min(unlockedCount + 3, 9);
+    const maxFlights = Math.min(unlockedCount + 3, 10);
     const approachingCount = this.flights.filter((f) => f.state === 'APPROACHING').length;
     if (this.flights.length >= maxFlights || approachingCount >= 3) return;
 
@@ -485,13 +747,13 @@ export class GameEngine {
       if (!this.selectedFlightId) {
         this.selectedFlightId = f.id;
       }
-      // Cozy, comfortable pacing
-      this.spawnTimer = Math.max(9.5, 19 - unlockedCount * 1.4) + Math.random() * 4;
+      this.spawnTimer = Math.max(8.5, 18 - unlockedCount * 1.2) + Math.random() * 4;
       this.pushToast(`${f.flightNumber} inbound from ${f.origin}`, 'info');
     }
   }
 
   private updateFlights(dt: number): void {
+    const cfg = this.getAirportConfig();
     const toRemove: string[] = [];
 
     for (const f of this.flights) {
@@ -500,15 +762,14 @@ export class GameEngine {
       switch (f.state) {
         case 'APPROACHING': {
           f.approachTime += dt;
-          if (f.runwayClearLanding && !this.isRunwayOccupied().occupied) {
+          if (f.runwayClearLanding && !this.isLandingRunwayOccupied().occupied) {
             this.beginLandingIntercept(f);
             soundEngine.playAtcClear();
             break;
           }
-          // Smooth, continuous oval holding circuit west of Runway 08
           const qIdx = this.getApproachQueueIndex(f);
           const holdCx = -9.5;
-          const holdCy = AIRPORT.runwayY + 4.4;
+          const holdCy = cfg.landingRwy.startY + 4.4;
           const holdRx = 7.6;
           const holdRy = 4.4;
           const omega = 0.48;
@@ -522,13 +783,11 @@ export class GameEngine {
           const vy = Math.cos(f.holdPhase) * holdRy * omega;
           const targetHeading = Math.atan2(vy, vx);
 
-          // Blend smoothly from spawn position onto the holding oval
           const blend = Math.min(1, dt * 2.8);
           f.x += (tx - f.x) * blend;
           f.y += (ty - f.y) * blend;
           f.z += (tz - f.z) * Math.min(1, dt * 1.8);
           f.heading = lerpAngle(f.heading, targetHeading, dt * 4.5);
-          // Positive bank = right wing down (oval turns right heading E -> S -> W -> N)
           const targetBank = 0.28 + Math.min(0.1, Math.abs(Math.cos(f.holdPhase)) * 0.08);
           f.bank += (targetBank - f.bank) * Math.min(1, dt * 3.5);
           f.waitingAlert = true;
@@ -536,19 +795,18 @@ export class GameEngine {
         }
 
         case 'LANDING': {
-          // Smooth intercept -> continuous glide slope -> touchdown -> rollout
           const target = f.waypoints[0];
           if (!target) {
             const stand = f.standId ? this.stands.find((s) => s.id === f.standId) : null;
-            const exitX = chooseRunwayExitX(f.size, stand?.wx);
-            f.waypoints = buildLandingRolloutPath(exitX);
+            const exitX = chooseRunwayExitX(cfg, f.size, stand?.wx);
+            f.waypoints = buildLandingRolloutPath(cfg, exitX);
             break;
           }
           const dx = target.x - f.x;
           const dy = target.y - f.y;
           const dist = Math.hypot(dx, dy);
 
-          if (f.z > 0.01 || (f.waypoints.length > 1 && f.x < AIRPORT.touchdownX - 0.5)) {
+          if (f.z > 0.01 || (f.waypoints.length > 1 && f.x < cfg.touchdownX - 0.5)) {
             const finalWp = f.waypoints[f.waypoints.length - 1];
             let remDist = dist;
             for (let i = 0; i < f.waypoints.length - 1; i++) {
@@ -573,26 +831,24 @@ export class GameEngine {
               f.y += (dy / Math.max(0.001, dist)) * step;
             }
 
-            // Realistic continuous glide slope descent to touchdown
             const targetZ = Math.min(4.2, Math.max(0, (remDist / 23.0) * 3.6));
             f.z += (targetZ - f.z) * Math.min(1, dt * 4.0);
 
             const distToTD = Math.hypot(finalWp.x - f.x, finalWp.y - f.y);
-            if (distToTD < 0.55 || (f.x >= AIRPORT.touchdownX && Math.abs(f.y - AIRPORT.runwayY) < 1.1)) {
+            if (distToTD < 0.55 || (f.x >= cfg.touchdownX && Math.abs(f.y - cfg.landingRwy.startY) < 1.1)) {
               f.z = 0;
-              f.y = AIRPORT.runwayY;
+              f.y = cfg.landingRwy.startY;
               f.heading = 0;
               f.bank = 0;
               this.spawnTouchdownSmoke(f.x, f.y);
               const stand = f.standId ? this.stands.find((s) => s.id === f.standId) : null;
-              const exitX = chooseRunwayExitX(f.size, stand?.wx);
-              f.waypoints = buildLandingRolloutPath(exitX);
+              const exitX = chooseRunwayExitX(cfg, f.size, stand?.wx);
+              f.waypoints = buildLandingRolloutPath(cfg, exitX);
               f.speed = 6.2;
             }
           } else {
-            // Rollout on runway then turn onto Exit connector
             f.bank += (0 - f.bank) * Math.min(1, dt * 6);
-            const onRunway = f.y >= AIRPORT.runwayY - 0.65;
+            const onRunway = f.y >= cfg.landingRwy.startY - 0.65;
             const desiredSpeed = onRunway ? Math.max(2.6, f.speed - dt * 1.45) : 2.35;
             f.speed = desiredSpeed;
             if (dist <= f.speed * dt + 0.08) {
@@ -600,19 +856,18 @@ export class GameEngine {
               f.y = target.y;
               f.waypoints.shift();
               if (f.waypoints.length === 0) {
-                // Exited runway cleanly!
                 if (f.standId) {
                   const stand = this.stands.find((s) => s.id === f.standId);
                   if (stand) {
                     f.state = 'TAXI_IN';
                     f.waitingAlert = false;
-                    f.waypoints = buildTaxiToStandPath(f.x, f.y, stand);
+                    f.waypoints = buildTaxiToStandPath(cfg, f.x, f.y, stand);
                     break;
                   }
                 }
                 f.state = 'WAIT_STAND';
                 f.waitingAlert = true;
-                f.waypoints = buildWaitStandPath(f.x, f.y);
+                f.waypoints = buildWaitStandPath(cfg, f.x, f.y);
                 this.pushToast(`${f.flightNumber} vacated runway — assign a stand`, 'info');
               }
             } else {
@@ -626,6 +881,7 @@ export class GameEngine {
 
         case 'WAIT_STAND': {
           f.bank = 0;
+          this.updateDelayPenalty(f, dt);
           this.moveAlongGroundWaypoints(f, 2.0, dt, false);
           f.waitingAlert = true;
           break;
@@ -654,12 +910,11 @@ export class GameEngine {
         }
 
         case 'PUSHBACK': {
-          // Reverse smoothly out of the stand facing north while backing south-west
           const target = f.waypoints[0];
           if (!target) {
             f.state = 'TAXI_OUT';
-            f.heading = Math.PI; // facing west on apron lane
-            f.waypoints = buildTaxiToHoldShortPath(f.x);
+            f.heading = Math.PI;
+            f.waypoints = buildTaxiToHoldShortPath(cfg, f.x);
             break;
           }
           const dx = target.x - f.x;
@@ -671,7 +926,6 @@ export class GameEngine {
             f.y = target.y;
             f.waypoints.shift();
             if (f.waypoints.length === 0) {
-              // Release stand once pushed back!
               const stand = this.stands.find((s) => s.id === f.standId);
               if (stand && stand.occupiedBy === f.id) {
                 stand.occupiedBy = null;
@@ -679,13 +933,12 @@ export class GameEngine {
               f.standId = null;
               f.state = 'TAXI_OUT';
               f.heading = Math.PI;
-              f.waypoints = buildTaxiToHoldShortPath(f.x);
-              this.pushToast(`${f.flightNumber} taxiing to Runway 08`, 'info');
+              f.waypoints = buildTaxiToHoldShortPath(cfg, f.x);
+              this.pushToast(`${f.flightNumber} taxiing to Runway ${cfg.takeoffRwyLabel}`, 'info');
             }
           } else {
             f.x += (dx / dist) * pushSpeed * dt;
             f.y += (dy / dist) * pushSpeed * dt;
-            // Nose rotates smoothly from north (-pi/2) to west (pi)
             const targetH = f.waypoints.length === 2 ? -Math.PI * 0.5 : Math.PI;
             f.heading = lerpAngle(f.heading, targetH, dt * 2.1);
           }
@@ -698,17 +951,18 @@ export class GameEngine {
             f.state = 'HOLD_SHORT';
             f.heading = Math.PI * 0.5;
             f.waitingAlert = true;
-            this.pushToast(`${f.flightNumber} ready at holding point 08`, 'info');
+            this.pushToast(`${f.flightNumber} ready at RWY ${cfg.takeoffRwyLabel}`, 'info');
           }
           break;
         }
 
         case 'HOLD_SHORT': {
           f.waitingAlert = true;
-          if (f.runwayClearTakeoff && !this.isRunwayOccupied().occupied) {
+          this.updateDelayPenalty(f, dt);
+          if (f.runwayClearTakeoff && !this.isTakeoffRunwayOccupied().occupied) {
             f.state = 'TAKEOFF';
             f.waitingAlert = false;
-            f.waypoints = buildTakeoffPath();
+            f.waypoints = buildTakeoffPath(cfg);
             f.speed = 2.0;
             soundEngine.playTakeoff();
           }
@@ -728,13 +982,10 @@ export class GameEngine {
           const dist = Math.hypot(dx, dy);
 
           if (f.waypoints.length >= 3) {
-            // Lineup onto runway threshold
-            f.speed = 2.5;
+            f.speed = 2.6;
           } else if (f.waypoints.length === 2) {
-            // Accelerate down runway 08
             f.speed = Math.min(10.5, f.speed + dt * 3.8);
           } else {
-            // Rotate & climb out into the Alpine sky!
             f.speed = Math.min(11.8, f.speed + dt * 2.4);
             f.z += dt * 1.45;
           }
@@ -789,7 +1040,6 @@ export class GameEngine {
     const dirY = dy / dist;
 
     if (checkYield) {
-      // Smooth ground separation so planes never clip on taxiways
       for (const other of this.flights) {
         if (other.id === f.id) continue;
         if (
@@ -806,7 +1056,11 @@ export class GameEngine {
         const oDist = Math.hypot(ox, oy);
         const dot = ox * dirX + oy * dirY;
         if (oDist < 2.9 && dot > 0.35) {
-          return false;
+          const otherDirDot = Math.cos(other.heading) * dirX + Math.sin(other.heading) * dirY;
+          // Break symmetry deterministically on rare head-on Taxiway Alpha encounters
+          if (otherDirDot > -0.45 || f.id > other.id) {
+            return false;
+          }
         }
       }
     }
@@ -826,9 +1080,18 @@ export class GameEngine {
 
   private beginServicing(f: Flight, stand: StandState): void {
     const spec = AIRCRAFT_SPECS[f.aircraftId];
-    const mult = getCrewSpeedMultiplier(this.crewSpeedLevel);
-    const usesJetbridge = stand.jetbridge;
-    const jbFactor = usesJetbridge ? 0.75 : 1.0;
+    const cLv = this.airlineContracts[f.airlineIata] ?? 0;
+    const contractSpeed = AIRLINE_CONTRACT_TIERS[cLv]?.speedMult ?? 1.0;
+    const mult = getCrewSpeedMultiplier(this.crewSpeedLevel) * contractSpeed;
+    const bagLv = this.facilities.baggage_claim ?? 1;
+    const bagMult = 1 + (bagLv - 1) * (FACILITY_MAP.baggage_claim.baggageSpeedPerLevel ?? 0.15);
+    const usesJetbridge = stand.airBridgeInstalled;
+    const jbFactor = usesJetbridge ? 0.7 : 1.0;
+
+    // Deboarding passengers briefly boost terminal population
+    if (!f.isCargo) {
+      this.passengersInTerminal += Math.round(f.pax * 0.45);
+    }
 
     const tasks: ServiceTask[] = [
       {
@@ -846,7 +1109,7 @@ export class GameEngine {
         label: f.isCargo ? 'Cargo Sort' : 'Baggage',
         status: 'ready',
         progress: 0,
-        duration: spec.serviceDuration.baggage / mult,
+        duration: spec.serviceDuration.baggage / (mult * bagMult),
         elapsed: 0,
         vehicleId: null,
         usesJetbridge: false,
@@ -899,17 +1162,43 @@ export class GameEngine {
     });
 
     f.state = 'SERVICING';
+    f.servicedStandId = stand.id;
     f.services = tasks;
-    f.serviceTimer = 0;
     f.waitingAlert = false;
     this.pushToast(`${f.flightNumber} parked at ${stand.id} — ready for ground crew`, 'info');
   }
 
-  private updateServicing(f: Flight, dt: number): void {
+  private updateDelayPenalty(f: Flight, dt: number): void {
     f.serviceTimer += dt;
-    if (f.serviceTimer > f.turnaroundTarget) {
-      f.onTimeBonusLost = true;
+    if (f.serviceTimer <= f.turnaroundTarget) return;
+
+    f.onTimeBonusLost = true;
+    f.delaySeconds = f.serviceTimer - f.turnaroundTarget;
+    const tierInfo = getAirlineLoyaltyTier(this.airlineLoyalty[f.airlineIata] ?? 0);
+    // Smooth fine ramps up to 50% base payout over 100s overdue (mitigated by Airline Relationship!)
+    const fineFactor = Math.min(0.5, (f.delaySeconds / 100) * 0.5);
+    f.delayPenaltyCash = Math.round(f.basePayout * fineFactor * (1 - tierInfo.fineReductionPct));
+
+    if (f.delaySeconds > 45) {
+      f.delayPenaltyRel = 28;
+      if (!f.delayWarnedSevere) {
+        f.delayWarnedSevere = true;
+        soundEngine.playWarn();
+        this.pushToast(`${f.flightNumber} severely delayed — relationship penalty!`, 'warn');
+      }
+    } else if (f.delaySeconds > 15) {
+      f.delayPenaltyRel = 12;
+      if (!f.delayWarnedMinor) {
+        f.delayWarnedMinor = true;
+        soundEngine.playWarn();
+        this.pushToast(`${f.flightNumber} delayed — late fee accruing!`, 'warn');
+      }
     }
+  }
+
+  private updateServicing(f: Flight, dt: number): void {
+    const cfg = this.getAirportConfig();
+    this.updateDelayPenalty(f, dt);
 
     let pushbackFinished = false;
     for (const task of f.services) {
@@ -929,14 +1218,12 @@ export class GameEngine {
       }
     }
 
-    // Unlock board after deboard finishes
     const deboard = f.services.find((t) => t.type === 'deboard');
     const board = f.services.find((t) => t.type === 'board');
     if (deboard?.status === 'done' && board?.status === 'locked') {
       board.status = 'ready';
     }
 
-    // Unlock pushback once all other tasks finish
     const pushback = f.services.find((t) => t.type === 'pushback');
     const othersDone = f.services
       .filter((t) => t.type !== 'pushback')
@@ -947,30 +1234,31 @@ export class GameEngine {
       this.pushToast(`${f.flightNumber} boarding complete — ready for pushback`, 'info');
     }
 
-    // Alert if any task is ready and waiting on player
     f.waitingAlert = f.services.some((t) => t.status === 'ready');
 
     if (pushbackFinished) {
       const stand = this.stands.find((s) => s.id === f.standId);
       if (stand) {
+        // Switch callsign to real-world odd/even outbound return flight number!
+        f.flightNumber = f.outboundFlightNumber;
         f.state = 'PUSHBACK';
         f.waitingAlert = false;
-        f.waypoints = buildPushbackPath(stand);
-        // Immediate tiny cash advance feels super cozy & rewarding
+        f.waypoints = buildPushbackPath(cfg, stand);
         soundEngine.playAtcClear();
       }
     }
   }
 
   private releaseVehicle(vehicleId: string): void {
+    const cfg = this.getAirportConfig();
     const v = this.vehicles.find((item) => item.id === vehicleId);
     if (!v) return;
-    const home = getVehicleHomePos(v.type, v.homeIndex);
+    const home = getVehicleHomePos(cfg, v.type, v.homeIndex);
     v.state = 'returning';
     v.targetFlightId = null;
     v.targetStandId = null;
     v.targetService = null;
-    v.waypoints = buildVehicleReturnPath({ x: v.x, y: v.y }, home);
+    v.waypoints = buildVehicleReturnPath(cfg, { x: v.x, y: v.y }, home);
   }
 
   private updateVehicles(dt: number): void {
@@ -981,7 +1269,6 @@ export class GameEngine {
       if (!target) {
         if (v.state === 'to_stand') {
           v.state = 'working';
-          // Start the linked service task
           const f = this.flights.find((item) => item.id === v.targetFlightId);
           const task = f?.services.find((t) => t.type === v.targetService);
           if (task && task.status === 'enroute') {
@@ -1011,7 +1298,6 @@ export class GameEngine {
   }
 
   private updateAutomation(dt: number): void {
-    // Per-stand Ramp Supervisors auto-dispatch ready ground services
     this.supervisorTimer += dt;
     if (this.supervisorTimer >= 0.7) {
       this.supervisorTimer = 0;
@@ -1024,22 +1310,18 @@ export class GameEngine {
       }
     }
 
-    // Tower Assistant auto-clears landings, assigns compatible stands & clears takeoffs
     if (this.towerAssistantUnlocked && this.towerAssistantEnabled) {
       this.towerTimer += dt;
       if (this.towerTimer >= 1.1) {
         this.towerTimer = 0;
-        const rwyBusy = this.isRunwayOccupied().occupied;
-        if (!rwyBusy) {
+        if (!this.isTakeoffRunwayOccupied().occupied) {
           const hold = this.flights.find((f) => f.state === 'HOLD_SHORT' && !f.runwayClearTakeoff);
-          if (hold) {
-            this.clearTakeoff(hold.id, true);
-          } else {
-            const appr = this.flights.find((f) => f.state === 'APPROACHING' && !f.runwayClearLanding);
-            if (appr) this.clearLanding(appr.id, true);
-          }
+          if (hold) this.clearTakeoff(hold.id, true);
         }
-        // Auto-assign stands to waiting or landing aircraft
+        if (!this.isLandingRunwayOccupied().occupied) {
+          const appr = this.flights.find((f) => f.state === 'APPROACHING' && !f.runwayClearLanding);
+          if (appr) this.clearLanding(appr.id, true);
+        }
         for (const f of this.flights) {
           if (f.standId) continue;
           if (f.state !== 'WAIT_STAND' && f.state !== 'LANDING' && f.state !== 'APPROACHING') continue;
@@ -1055,19 +1337,45 @@ export class GameEngine {
   }
 
   private completeFlight(f: Flight): void {
-    const onTime = !f.onTimeBonusLost;
-    const bonusCash = onTime ? Math.round(f.basePayout * 0.2) : 0;
-    const totalCash = f.basePayout + bonusCash;
-    const loyaltyGain = onTime ? Math.round(f.xpReward * 0.75) : Math.round(f.xpReward * 0.5);
+    const onTime = f.delaySeconds <= 0;
+    const comfort = this.getComfortPct();
+    const comfortBonusPct = comfort >= 95 ? 0.1 : comfort >= 85 ? 0.05 : 0;
+    const airline = AIRLINE_MAP[f.airlineIata];
+    const prevLoyalty = this.airlineLoyalty[f.airlineIata] ?? 0;
+    const prevTier = getAirlineLoyaltyTier(prevLoyalty).tier;
+
+    let totalCash = 0;
+    let relDelta = 0;
+    if (onTime) {
+      const streak = (this.airlineStreaks[f.airlineIata] ?? 0) + 1;
+      this.airlineStreaks[f.airlineIata] = streak;
+      const bonusCash = Math.round(f.basePayout * 0.2) + Math.round(f.basePayout * comfortBonusPct);
+      totalCash = f.basePayout + bonusCash;
+      relDelta = 35 + Math.round(f.xpReward * 0.35) + (comfort >= 85 ? 10 : 0) + Math.min(25, streak * 5);
+    } else {
+      this.airlineStreaks[f.airlineIata] = 0;
+      const comfortBonus = Math.round(f.basePayout * comfortBonusPct);
+      totalCash = Math.max(Math.round(f.basePayout * 0.5), f.basePayout - f.delayPenaltyCash + comfortBonus);
+      relDelta = -f.delayPenaltyRel;
+    }
 
     this.cash += totalCash;
     this.totalEarned += totalCash;
     this.flightsCompleted++;
 
+    if (f.servicedStandId) {
+      const st = this.stands.find((s) => s.id === f.servicedStandId);
+      if (st) {
+        st.flightsHandled += 1;
+        st.revenueEarned += totalCash;
+      }
+    }
+
     const prevLevel = this.level;
     this.xp += f.xpReward;
     this.level = getLevelFromXp(this.xp);
-    this.airlineLoyalty[f.airlineIata] = (this.airlineLoyalty[f.airlineIata] ?? 0) + loyaltyGain;
+    this.airlineLoyalty[f.airlineIata] = Math.max(0, prevLoyalty + relDelta);
+    const newTier = getAirlineLoyaltyTier(this.airlineLoyalty[f.airlineIata]).tier;
 
     this.popups.push({
       id: uid('pop'),
@@ -1075,21 +1383,38 @@ export class GameEngine {
       y: f.y - 0.5,
       z: Math.min(2.6, f.z),
       text: `+€${totalCash.toLocaleString()}`,
-      subText: onTime ? 'ON-TIME +20%' : 'DEPARTED',
-      color: onTime ? '#34d399' : '#facc15',
+      subText: onTime
+        ? `ON-TIME +20% · +${relDelta} REL`
+        : f.delayPenaltyCash > 0
+          ? `DELAYED -€${f.delayPenaltyCash.toLocaleString()}${f.delayPenaltyRel > 0 ? ` · -${f.delayPenaltyRel} REL` : ''}`
+          : 'DEPARTED',
+      color: onTime ? '#34d399' : f.delayPenaltyRel > 0 ? '#f87171' : '#fbbf24',
       age: 0,
-      maxAge: 2.3,
+      maxAge: 2.6,
     });
 
-    soundEngine.playCash();
-    this.pushToast(
-      `${f.flightNumber} departed! +€${totalCash.toLocaleString()}${onTime ? ' (On-Time Bonus)' : ''}`,
-      'success'
-    );
+    if (onTime) {
+      soundEngine.playCash();
+      this.pushToast(
+        `${f.flightNumber} on-time! +€${totalCash.toLocaleString()} (+${relDelta} ${f.airlineIata} rel)`,
+        'success'
+      );
+    } else {
+      soundEngine.playWarn();
+      this.pushToast(
+        `${f.flightNumber} delayed (+${Math.ceil(f.delaySeconds)}s) — fine -€${f.delayPenaltyCash.toLocaleString()}`,
+        'warn'
+      );
+    }
+
+    if (newTier > prevTier) {
+      soundEngine.playLevelUp();
+      this.pushToast(`${airline?.name ?? f.airlineIata} reached Tier ${newTier}!`, 'success');
+    }
 
     if (this.level > prevLevel) {
       soundEngine.playLevelUp();
-      this.pushToast(`Airport Level ${this.level} reached! New contracts unlocked.`, 'success');
+      this.pushToast(`Airport Level ${this.level} reached! New hubs & contracts unlocked.`, 'success');
     }
 
     this.saveGame();
@@ -1154,33 +1479,46 @@ export class GameEngine {
 
   public selectFlight(flightId: string | null): void {
     this.selectedFlightId = flightId;
-    if (flightId) soundEngine.playClick();
+    if (flightId) {
+      this.selectedStandId = null;
+      soundEngine.playClick();
+    }
+    this.markDirty();
+  }
+
+  public selectStand(standId: string | null): void {
+    this.selectedStandId = standId;
+    if (standId) {
+      this.selectedFlightId = null;
+      soundEngine.playClick();
+    }
     this.markDirty();
   }
 
   private beginLandingIntercept(f: Flight): void {
+    const cfg = this.getAirportConfig();
     f.state = 'LANDING';
     f.speed = 5.6;
     f.waitingAlert = false;
-    // Intercept Runway 08 final cleanly if still off-centerline or far east in circuit
-    if (f.x > -6.0 || Math.abs(f.y - AIRPORT.runwayY) > 1.2) {
+    if (f.x > -6.0 || Math.abs(f.y - cfg.landingRwy.startY) > 1.2) {
       f.waypoints = [
-        { x: -12.0, y: AIRPORT.runwayY },
-        { x: AIRPORT.touchdownX, y: AIRPORT.runwayY },
+        { x: -12.0, y: cfg.landingRwy.startY },
+        { x: cfg.touchdownX, y: cfg.landingRwy.startY },
       ];
     } else {
-      f.waypoints = [{ x: AIRPORT.touchdownX, y: AIRPORT.runwayY }];
+      f.waypoints = [{ x: cfg.touchdownX, y: cfg.landingRwy.startY }];
     }
   }
 
   public clearLanding(flightId: string, silent = false): boolean {
+    const cfg = this.getAirportConfig();
     const f = this.flights.find((item) => item.id === flightId);
     if (!f || f.state !== 'APPROACHING') return false;
-    const { occupied, owner } = this.isRunwayOccupied();
+    const { occupied, owner } = this.isLandingRunwayOccupied();
     if (occupied && owner?.id !== f.id) {
       if (!silent) {
         soundEngine.playWarn();
-        this.pushToast(`Runway 08 busy (${owner?.flightNumber}). Wait a moment!`, 'warn');
+        this.pushToast(`Runway ${cfg.landingRwyLabel} busy (${owner?.flightNumber}). Wait a moment!`, 'warn');
         this.markDirty();
       }
       return false;
@@ -1189,13 +1527,14 @@ export class GameEngine {
     this.beginLandingIntercept(f);
     if (!silent) {
       soundEngine.playAtcClear();
-      this.pushToast(`${f.flightNumber} cleared to land Runway 08`, 'info');
+      this.pushToast(`${f.flightNumber} cleared to land RWY ${cfg.landingRwyLabel}`, 'info');
     }
     this.markDirty();
     return true;
   }
 
   public assignStand(flightId: string, standId: string, silent = false): boolean {
+    const cfg = this.getAirportConfig();
     const f = this.flights.find((item) => item.id === flightId);
     const stand = this.stands.find((s) => s.id === standId);
     if (!f || !stand || !stand.unlocked) return false;
@@ -1210,7 +1549,6 @@ export class GameEngine {
       return false;
     }
 
-    // Release previous reservation if changing stand
     if (f.standId && f.standId !== stand.id) {
       const prev = this.stands.find((s) => s.id === f.standId);
       if (prev && prev.reservedBy === f.id) prev.reservedBy = null;
@@ -1221,7 +1559,7 @@ export class GameEngine {
     if (f.state === 'WAIT_STAND') {
       f.state = 'TAXI_IN';
       f.waitingAlert = false;
-      f.waypoints = buildTaxiToStandPath(f.x, f.y, stand);
+      f.waypoints = buildTaxiToStandPath(cfg, f.x, f.y, stand);
     }
 
     if (!silent) {
@@ -1233,6 +1571,7 @@ export class GameEngine {
   }
 
   public dispatchService(flightId: string, serviceType: ServiceType, silent = false): boolean {
+    const cfg = this.getAirportConfig();
     const f = this.flights.find((item) => item.id === flightId);
     if (!f || f.state !== 'SERVICING' || !f.standId) return false;
     const task = f.services.find((t) => t.type === serviceType);
@@ -1241,7 +1580,6 @@ export class GameEngine {
     const stand = this.stands.find((s) => s.id === f.standId);
     if (!stand) return false;
 
-    // Jetbridge stands handle deboard/board directly without consuming a bus!
     if (task.usesJetbridge && (serviceType === 'deboard' || serviceType === 'board')) {
       task.status = 'active';
       task.vehicleId = null;
@@ -1265,7 +1603,7 @@ export class GameEngine {
     vehicle.targetFlightId = f.id;
     vehicle.targetStandId = stand.id;
     vehicle.targetService = serviceType;
-    vehicle.waypoints = buildVehicleToStandPath({ x: vehicle.x, y: vehicle.y }, stand, serviceType);
+    vehicle.waypoints = buildVehicleToStandPath(cfg, { x: vehicle.x, y: vehicle.y }, stand, serviceType);
     task.status = 'enroute';
     task.vehicleId = vehicle.id;
 
@@ -1297,13 +1635,14 @@ export class GameEngine {
   }
 
   public clearTakeoff(flightId: string, silent = false): boolean {
+    const cfg = this.getAirportConfig();
     const f = this.flights.find((item) => item.id === flightId);
     if (!f || f.state !== 'HOLD_SHORT') return false;
-    const { occupied, owner } = this.isRunwayOccupied();
+    const { occupied, owner } = this.isTakeoffRunwayOccupied();
     if (occupied && owner?.id !== f.id) {
       if (!silent) {
         soundEngine.playWarn();
-        this.pushToast(`Runway 08 busy (${owner?.flightNumber}). Wait for clearance!`, 'warn');
+        this.pushToast(`Runway ${cfg.takeoffRwyLabel} busy (${owner?.flightNumber}). Wait!`, 'warn');
         this.markDirty();
       }
       return false;
@@ -1311,17 +1650,42 @@ export class GameEngine {
     f.runwayClearTakeoff = true;
     f.state = 'TAKEOFF';
     f.waitingAlert = false;
-    f.waypoints = buildTakeoffPath();
+    f.waypoints = buildTakeoffPath(cfg);
     f.speed = 2.1;
     if (!silent) {
       soundEngine.playTakeoff();
-      this.pushToast(`${f.flightNumber} cleared for takeoff Runway 08!`, 'info');
+      this.pushToast(`${f.flightNumber} cleared for takeoff RWY ${cfg.takeoffRwyLabel}!`, 'info');
     }
     this.markDirty();
     return true;
   }
 
-  // ---------- Upgrades & Shop ----------
+  // ---------- Airports, Facilities & Shop ----------
+
+  public unlockAirport(id: AirportId): boolean {
+    if (this.unlockedAirports.includes(id)) return false;
+    const cfg = AIRPORT_CONFIGS[id];
+    if (!cfg || this.level < cfg.minLevel || this.cash < cfg.unlockCost) return false;
+    this.cash -= cfg.unlockCost;
+    this.unlockedAirports.push(id);
+    soundEngine.playLevelUp();
+    this.pushToast(`Unlocked ${cfg.name} (${cfg.id})!`, 'success');
+    this.switchAirport(id);
+    return true;
+  }
+
+  public switchAirport(id: AirportId): boolean {
+    if (!this.unlockedAirports.includes(id) || id === this.currentAirportId) return false;
+    this.snapshotCurrentAirportState();
+    this.loadAirportState(id);
+    this.spawnInitialTraffic();
+    const cfg = AIRPORT_CONFIGS[id];
+    soundEngine.playAtcClear();
+    this.pushToast(`Switched tower to ${cfg.name} (${cfg.icao})`, 'info');
+    this.saveGame();
+    this.markDirty();
+    return true;
+  }
 
   public unlockStand(standId: string): boolean {
     const s = this.stands.find((st) => st.id === standId);
@@ -1329,7 +1693,19 @@ export class GameEngine {
     this.cash -= s.cost;
     s.unlocked = true;
     soundEngine.playLevelUp();
-    this.pushToast(`Stand ${s.id} (${s.maxSize}${s.jetbridge ? ' Jetbridge' : ''}) opened!`, 'success');
+    this.pushToast(`Stand ${s.id} (Max ${s.maxSize}) opened!`, 'success');
+    this.saveGame();
+    this.markDirty();
+    return true;
+  }
+
+  public buyAirBridge(standId: string): boolean {
+    const s = this.stands.find((st) => st.id === standId);
+    if (!s || !s.unlocked || s.airBridgeInstalled || this.cash < s.airBridgeCost) return false;
+    this.cash -= s.airBridgeCost;
+    s.airBridgeInstalled = true;
+    soundEngine.playLevelUp();
+    this.pushToast(`Air Bridge installed on Stand ${s.id}! (+30% boarding speed)`, 'success');
     this.saveGame();
     this.markDirty();
     return true;
@@ -1357,14 +1733,30 @@ export class GameEngine {
     this.markDirty();
   }
 
+  public upgradeFacility(type: FacilityType): boolean {
+    const spec = FACILITY_MAP[type];
+    const current = this.facilities[type] ?? 0;
+    if (current >= spec.maxLevel) return false;
+    const cost = getFacilityUpgradeCost(type, current);
+    if (this.cash < cost) return false;
+    this.cash -= cost;
+    this.facilities[type] = current + 1;
+    soundEngine.playLevelUp();
+    this.pushToast(`${spec.name} upgraded to Lv.${current + 1}!`, 'success');
+    this.saveGame();
+    this.markDirty();
+    return true;
+  }
+
   public buyVehicle(type: VehicleType): boolean {
+    const cfg = this.getAirportConfig();
     const spec = VEHICLE_SPECS[type];
     const current = this.vehicles.filter((v) => v.type === type).length;
     if (current >= spec.maxCount) return false;
     const cost = getVehiclePurchaseCost(type, current);
     if (this.cash < cost) return false;
     this.cash -= cost;
-    this.vehicles.push(this.createVehicle(type, current));
+    this.vehicles.push(this.createVehicle(cfg, type, current));
     soundEngine.playCash();
     this.pushToast(`New ${spec.name} added to your fleet!`, 'success');
     this.saveGame();
@@ -1392,8 +1784,53 @@ export class GameEngine {
     this.cash -= spec.unlockCost;
     this.unlockedAirlines.push(iata);
     this.airlineLoyalty[iata] = 0;
+    this.airlineContracts[iata] = 0;
+    this.airlineStreaks[iata] = 0;
     soundEngine.playLevelUp();
     this.pushToast(`Contract signed with ${spec.name} (${spec.iata})!`, 'success');
+    this.saveGame();
+    this.markDirty();
+    return true;
+  }
+
+  public investInAirline(iata: string): boolean {
+    if (!this.unlockedAirlines.includes(iata)) return false;
+    const spec = AIRLINE_SPECS.find((a) => a.iata === iata);
+    const curPts = this.airlineLoyalty[iata] ?? 0;
+    const prevTier = getAirlineLoyaltyTier(curPts);
+    if (prevTier.tier >= 5) return false;
+    const cost = getAirlineInvestCost(curPts);
+    if (this.cash < cost) return false;
+
+    this.cash -= cost;
+    const nextPts = curPts + AIRLINE_INVEST_GAIN;
+    this.airlineLoyalty[iata] = nextPts;
+    const nextTier = getAirlineLoyaltyTier(nextPts);
+    if (nextTier.tier > prevTier.tier) {
+      soundEngine.playLevelUp();
+      this.pushToast(`${spec?.name ?? iata} upgraded to ${nextTier.title} (Tier ${nextTier.tier})!`, 'success');
+    } else {
+      soundEngine.playCash();
+      this.pushToast(`Invested in ${spec?.name ?? iata} (+${AIRLINE_INVEST_GAIN} Relationship)!`, 'success');
+    }
+    this.saveGame();
+    this.markDirty();
+    return true;
+  }
+
+  public upgradeAirlineContract(iata: string): boolean {
+    if (!this.unlockedAirlines.includes(iata)) return false;
+    const spec = AIRLINE_SPECS.find((a) => a.iata === iata);
+    const curLv = this.airlineContracts[iata] ?? 0;
+    if (curLv >= AIRLINE_CONTRACT_TIERS.length - 1) return false;
+    const next = AIRLINE_CONTRACT_TIERS[curLv + 1];
+    const tierInfo = getAirlineLoyaltyTier(this.airlineLoyalty[iata] ?? 0);
+    if (tierInfo.tier < next.minTier || this.cash < next.cost) return false;
+
+    this.cash -= next.cost;
+    this.airlineContracts[iata] = next.level;
+    soundEngine.playLevelUp();
+    this.pushToast(`Signed ${next.name} Contract with ${spec?.name ?? iata}! (+${next.bonusPct}% pay)`, 'success');
     this.saveGame();
     this.markDirty();
     return true;
@@ -1450,9 +1887,5 @@ export class GameEngine {
     if (!soundEngine.muted) soundEngine.playClick();
     this.saveGame();
     this.markDirty();
-  }
-
-  public getVehicleHomePreview(type: VehicleType): Vec2 {
-    return getVehicleHomePos(type, 0);
   }
 }

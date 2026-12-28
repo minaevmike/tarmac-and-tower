@@ -278,11 +278,13 @@ export class ThreeInputController {
       return;
     }
 
-    // 3. Tapping occupied stand selects parked aircraft
+    // 3. Tapping ANY stand (locked or unlocked) selects that stand to inspect stats or buy/upgrade it!
     if (hit) {
       for (const stand of this.engine.stands) {
-        if (stand.occupiedBy && Math.abs(hit.x - stand.wx) < 2.0 && Math.abs(hit.z - stand.wy) < 2.0) {
-          this.engine.selectFlight(stand.occupiedBy);
+        const hw = stand.maxSize === 'XL' ? 2.1 : stand.maxSize === 'L' ? 1.9 : stand.maxSize === 'M' ? 1.75 : 1.5;
+        const hh = stand.maxSize === 'XL' ? 2.1 : 1.85;
+        if (Math.abs(hit.x - stand.wx) < hw && Math.abs(hit.z - stand.wy - 0.2) < hh) {
+          this.engine.selectStand(stand.id);
           return;
         }
       }
@@ -290,6 +292,7 @@ export class ThreeInputController {
 
     // 4. Empty tap deselects
     this.engine.selectFlight(null);
+    this.engine.selectStand(null);
   }
 
   private bind(): void {

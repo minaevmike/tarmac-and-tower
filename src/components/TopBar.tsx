@@ -5,12 +5,14 @@ import {
   Volume2,
   VolumeX,
   ShoppingBag,
-  Plane,
+  Users,
   Crosshair,
   Sun,
   Sunset,
   Moon,
+  ChevronDown,
 } from 'lucide-react';
+import type { ShopTab } from './ShopModal';
 import type { SimSpeed, UISnapshot } from '../game/types';
 
 interface TopBarProps {
@@ -18,7 +20,7 @@ interface TopBarProps {
   onPauseToggle: () => void;
   onSpeed: (speed: SimSpeed) => void;
   onMuteToggle: () => void;
-  onOpenShop: (tab: 'stands' | 'fleet' | 'airlines' | 'tower') => void;
+  onOpenShop: (tab: ShopTab) => void;
   onResetCam: () => void;
 }
 
@@ -45,27 +47,59 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="top-bar">
       <div className="top-group">
-        <div className="airport-badge" title="Innsbruck Airport (LOWI)">
-          <span className="iata-code">INN</span>
-          <span className="airport-sub hide-sm">Innsbruck</span>
-        </div>
+        <button
+          className="airport-badge"
+          onClick={() => onOpenShop('airports')}
+          title={`${snap.airportName} — Click to switch or unlock airports`}
+          aria-label={`Current airport ${snap.currentAirportId}. Open airport selector.`}
+        >
+          <span className="iata-code">{snap.currentAirportId}</span>
+          <span className="airport-sub hide-sm">{snap.airportShortName}</span>
+          <ChevronDown size={13} />
+        </button>
 
         <div className="stat-pill cash-pill">
           <span className="currency">€</span>
           <span>{snap.cash.toLocaleString()}</span>
         </div>
 
-        <div className="stat-pill level-pill" title={`Level ${snap.level} · ${snap.flightsCompleted} flights handled`}>
+        <button
+          className="stat-pill pax-pill"
+          onClick={() => onOpenShop('terminal')}
+          title={`Terminal: ${snap.passengersInTerminal}/${snap.passengerCapacity} passengers · ${snap.comfortPct}% comfort · +€${snap.passiveIncomePerMin}/min`}
+          aria-label={`Passengers ${snap.passengersInTerminal}, comfort ${snap.comfortPct} percent`}
+        >
+          <Users size={13} />
+          <span>{snap.passengersInTerminal}</span>
+          <span className={`comfort-tag ${snap.comfortPct >= 85 ? 'good' : snap.comfortPct >= 70 ? 'mid' : 'low'}`}>
+            {snap.comfortPct}%
+          </span>
+        </button>
+
+        <div className="stat-pill level-pill hide-xs" title={`Level ${snap.level} · ${snap.flightsCompleted} flights handled`}>
           <span className="lvl-label">Lv.{snap.level}</span>
           <div className="xp-bar-track">
             <div className="xp-bar-fill" style={{ width: `${xpPct}%` }} />
           </div>
         </div>
 
-        <div className={`runway-pill hide-sm ${snap.runwayOccupied ? 'busy' : 'clear'}`}>
-          <span className="rwy-dot" />
-          <span>{snap.runwayOccupied ? `08 ${snap.runwayOwnerLabel}` : 'RWY 08 Clear'}</span>
-        </div>
+        {snap.runwayConfig === 'single' ? (
+          <div className={`runway-pill hide-sm ${snap.landingRwyBusy ? 'busy' : 'clear'}`}>
+            <span className="rwy-dot" />
+            <span>{snap.landingRwyBusy ? `${snap.landingRwyLabel} ${snap.landingRwyOwnerLabel}` : `RWY ${snap.landingRwyLabel}`}</span>
+          </div>
+        ) : (
+          <div className="rwy-dual-wrap hide-sm">
+            <div className={`runway-pill ${snap.landingRwyBusy ? 'busy' : 'clear'}`}>
+              <span className="rwy-dot" />
+              <span>L {snap.landingRwyLabel}</span>
+            </div>
+            <div className={`runway-pill ${snap.takeoffRwyBusy ? 'busy' : 'clear'}`}>
+              <span className="rwy-dot" />
+              <span>T/O {snap.takeoffRwyLabel}</span>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="top-group">
@@ -96,11 +130,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button className="icon-btn" onClick={onMuteToggle} title={snap.muted ? 'Unmute audio' : 'Mute audio'} aria-label="Toggle audio">
           {snap.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-        </button>
-
-        <button className="action-chip hide-sm" onClick={() => onOpenShop('airlines')}>
-          <Plane size={14} />
-          <span>Airlines</span>
         </button>
 
         <button

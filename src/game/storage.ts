@@ -7,7 +7,8 @@ export function loadSave(): SaveData | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SaveData;
-    if (!parsed || typeof parsed.cash !== 'number' || parsed.version !== 1) return null;
+    if (!parsed || typeof parsed.cash !== 'number') return null;
+    if (parsed.version !== 1 && parsed.version !== 2) return null;
     return parsed;
   } catch {
     return null;
@@ -18,7 +19,7 @@ export function writeSave(data: SaveData): void {
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(data));
   } catch {
-    // Storage quota or private mode — silently ignore
+    // Storage quota or private mode
   }
 }
 

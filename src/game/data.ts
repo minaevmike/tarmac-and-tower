@@ -1,9 +1,25 @@
-import type { AircraftSize, AircraftSpec, AirlineSpec, ServiceType, StandSpec, VehicleSpec, VehicleType } from './types';
+import { AIRPORT_CONFIGS } from './airports';
+import type { AircraftSize, AircraftSpec, AirlineSpec, FacilitySpec, FacilityType, ServiceType, StandSpec, VehicleSpec, VehicleType } from './types';
 
 export const SIZE_ORDER: Record<AircraftSize, number> = {
-  S: 1,
-  M: 2,
-  L: 3,
+  XS: 1,
+  S: 2,
+  M: 3,
+  L: 4,
+  XL: 5,
+};
+
+export const AIRCRAFT_SIZE_ORDER: AircraftSize[] = ['XS', 'S', 'M', 'L', 'XL'];
+
+export const AIRCRAFT_SIZE_META: Record<
+  AircraftSize,
+  { label: string; seats: string; examples: string }
+> = {
+  XS: { label: 'Private Jet', seats: '8–15 pax', examples: 'PC-24, Citation' },
+  S: { label: 'Regional', seats: '60–110 pax', examples: 'Dash 8, ATR 72, E190' },
+  M: { label: 'Narrowbody', seats: '150–200 pax', examples: 'A320neo, B737-800' },
+  L: { label: 'Widebody', seats: '250–350 pax', examples: 'B787-9, A350-900' },
+  XL: { label: 'Super-Heavy', seats: '450–550 pax', examples: 'A380-800, B747-8i' },
 };
 
 export function canFitStand(aircraftSize: AircraftSize, standMaxSize: AircraftSize): boolean {
@@ -23,12 +39,50 @@ export const SERVICE_META: Record<
 };
 
 export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
+  pc24: {
+    id: 'pc24',
+    name: 'Pilatus PC-24',
+    shortName: 'PC-24',
+    size: 'XS',
+    engine: 'jet',
+    engineCount: 2,
+    isRearEngine: true,
+    paxCapacity: 10,
+    payout: 920,
+    xp: 80,
+    turnaroundTarget: 80,
+    hasCatering: false,
+    serviceDuration: { deboard: 6, baggage: 7, fuel: 8, catering: 0, board: 6, pushback: 6 },
+    scale: 0.78,
+    wingSpan: 1.38,
+    length: 1.48,
+  },
+  c56x: {
+    id: 'c56x',
+    name: 'Citation XLS+',
+    shortName: 'C56X',
+    size: 'XS',
+    engine: 'jet',
+    engineCount: 2,
+    isRearEngine: true,
+    paxCapacity: 12,
+    payout: 880,
+    xp: 75,
+    turnaroundTarget: 80,
+    hasCatering: false,
+    serviceDuration: { deboard: 6, baggage: 7, fuel: 8, catering: 0, board: 6, pushback: 6 },
+    scale: 0.76,
+    wingSpan: 1.32,
+    length: 1.42,
+  },
   atr72: {
     id: 'atr72',
     name: 'ATR 72-600',
     shortName: 'ATR 72',
     size: 'S',
     engine: 'turboprop',
+    engineCount: 2,
+    paxCapacity: 72,
     payout: 650,
     xp: 65,
     turnaroundTarget: 95,
@@ -44,6 +98,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     shortName: 'DH8D',
     size: 'S',
     engine: 'turboprop',
+    engineCount: 2,
+    paxCapacity: 78,
     payout: 720,
     xp: 72,
     turnaroundTarget: 95,
@@ -59,6 +115,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     shortName: 'E190',
     size: 'S',
     engine: 'jet',
+    engineCount: 2,
+    paxCapacity: 104,
     payout: 950,
     xp: 90,
     turnaroundTarget: 100,
@@ -74,6 +132,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     shortName: 'A320n',
     size: 'M',
     engine: 'jet',
+    engineCount: 2,
+    paxCapacity: 180,
     payout: 1650,
     xp: 145,
     turnaroundTarget: 125,
@@ -89,6 +149,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     shortName: 'B738',
     size: 'M',
     engine: 'jet',
+    engineCount: 2,
+    paxCapacity: 186,
     payout: 1750,
     xp: 155,
     turnaroundTarget: 125,
@@ -104,6 +166,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     shortName: 'B789',
     size: 'L',
     engine: 'jet',
+    engineCount: 2,
+    paxCapacity: 290,
     payout: 3400,
     xp: 280,
     turnaroundTarget: 160,
@@ -120,6 +184,8 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     shortName: 'A359',
     size: 'L',
     engine: 'jet',
+    engineCount: 2,
+    paxCapacity: 325,
     payout: 3800,
     xp: 310,
     turnaroundTarget: 165,
@@ -130,9 +196,46 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     length: 3.45,
     isWidebody: true,
   },
+  b748: {
+    id: 'b748',
+    name: 'Boeing 747-8i',
+    shortName: 'B748',
+    size: 'XL',
+    engine: 'jet',
+    engineCount: 4,
+    paxCapacity: 467,
+    payout: 5900,
+    xp: 440,
+    turnaroundTarget: 190,
+    hasCatering: true,
+    serviceDuration: { deboard: 23, baggage: 25, fuel: 26, catering: 20, board: 24, pushback: 12 },
+    scale: 1.65,
+    wingSpan: 3.7,
+    length: 3.85,
+    isWidebody: true,
+    hasHump: true,
+  },
+  a388: {
+    id: 'a388',
+    name: 'Airbus A380-800',
+    shortName: 'A380',
+    size: 'XL',
+    engine: 'jet',
+    engineCount: 4,
+    paxCapacity: 525,
+    payout: 6400,
+    xp: 490,
+    turnaroundTarget: 200,
+    hasCatering: true,
+    serviceDuration: { deboard: 25, baggage: 27, fuel: 28, catering: 22, board: 26, pushback: 13 },
+    scale: 1.72,
+    wingSpan: 3.95,
+    length: 3.95,
+    isWidebody: true,
+    isDoubleDeck: true,
+  },
 };
 
-// Centralized real-world airline roster (easy to swap if ever desired)
 export const AIRLINE_SPECS: AirlineSpec[] = [
   {
     iata: 'OS',
@@ -158,7 +261,20 @@ export const AIRLINE_SPECS: AirlineSpec[] = [
     unlockCost: 0,
     minLevel: 1,
     routes: ['FRA', 'MUC'],
-    allowedAircraft: ['atr72', 'e190', 'a320n', 'b789', 'a359'],
+    allowedAircraft: ['atr72', 'e190', 'a320n', 'b789', 'a359', 'b748'],
+  },
+  {
+    iata: 'NJ',
+    name: 'Alpine Executive',
+    callsign: 'EXECJET',
+    primaryColor: '#f8fafc',
+    secondaryColor: '#1e293b',
+    tailColor: '#1e293b',
+    textColor: '#fbbf24',
+    unlockCost: 900,
+    minLevel: 1,
+    routes: ['GVA', 'MXP', 'ZRH'],
+    allowedAircraft: ['pc24', 'c56x'],
   },
   {
     iata: 'U2',
@@ -183,8 +299,8 @@ export const AIRLINE_SPECS: AirlineSpec[] = [
     textColor: '#ffffff',
     unlockCost: 1100,
     minLevel: 1,
-    routes: ['ZRH'],
-    allowedAircraft: ['e190', 'a320n'],
+    routes: ['ZRH', 'GVA'],
+    allowedAircraft: ['pc24', 'e190', 'a320n'],
   },
   {
     iata: 'HV',
@@ -210,7 +326,7 @@ export const AIRLINE_SPECS: AirlineSpec[] = [
     unlockCost: 1800,
     minLevel: 2,
     routes: ['AMS'],
-    allowedAircraft: ['e190', 'b738'],
+    allowedAircraft: ['e190', 'b738', 'b789'],
   },
   {
     iata: 'BA',
@@ -223,7 +339,7 @@ export const AIRLINE_SPECS: AirlineSpec[] = [
     unlockCost: 2600,
     minLevel: 3,
     routes: ['LHR'],
-    allowedAircraft: ['a320n', 'b789', 'a359'],
+    allowedAircraft: ['a320n', 'b789', 'a359', 'a388'],
   },
   {
     iata: 'D0',
@@ -239,80 +355,176 @@ export const AIRLINE_SPECS: AirlineSpec[] = [
     allowedAircraft: ['b738', 'b789'],
     isCargo: true,
   },
+  {
+    iata: 'UA',
+    name: 'United Airlines',
+    callsign: 'UNITED',
+    primaryColor: '#f8fafc',
+    secondaryColor: '#005daa',
+    tailColor: '#005daa',
+    textColor: '#38bdf8',
+    unlockCost: 3600,
+    minLevel: 3,
+    routes: ['EWR', 'ORD'],
+    allowedAircraft: ['b738', 'b789'],
+  },
+  {
+    iata: 'DL',
+    name: 'Delta Air Lines',
+    callsign: 'DELTA',
+    primaryColor: '#f8fafc',
+    secondaryColor: '#003366',
+    tailColor: '#003366',
+    textColor: '#e11d48',
+    unlockCost: 3900,
+    minLevel: 3,
+    routes: ['JFK', 'ATL'],
+    allowedAircraft: ['a320n', 'a359', 'b789'],
+  },
+  {
+    iata: 'EK',
+    name: 'Emirates',
+    callsign: 'EMIRATES',
+    primaryColor: '#f8fafc',
+    secondaryColor: '#d71921',
+    tailColor: '#d71921',
+    textColor: '#fbbf24',
+    unlockCost: 4800,
+    minLevel: 3,
+    routes: ['DXB'],
+    allowedAircraft: ['b789', 'a359', 'a388'],
+  },
 ];
 
 export const AIRLINE_MAP: Record<string, AirlineSpec> = Object.fromEntries(
   AIRLINE_SPECS.map((a) => [a.iata, a])
 );
 
-export const STAND_SPECS: StandSpec[] = [
+export const STAND_SPECS: StandSpec[] = AIRPORT_CONFIGS.INN.stands;
+
+export const FACILITY_SPECS: FacilitySpec[] = [
   {
-    id: 'A1',
-    wx: 10,
-    wy: 9.5,
-    maxSize: 'S',
-    cost: 0,
-    unlockedByDefault: true,
-    jetbridge: false,
-    heading: -Math.PI / 2,
-    label: 'A1',
+    type: 'baggage_claim',
+    name: 'Baggage Claims',
+    shortName: 'Baggage Hall',
+    description: '+15% baggage service speed & +55 terminal capacity per level',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 1100,
+    costMult: 1.75,
+    incomePerPax: 0,
+    capacityPerLevel: 55,
+    comfortPerLevel: 3,
+    baggageSpeedPerLevel: 0.15,
   },
   {
-    id: 'A2',
-    wx: 14,
-    wy: 9.5,
-    maxSize: 'S',
-    cost: 0,
-    unlockedByDefault: true,
-    jetbridge: false,
-    heading: -Math.PI / 2,
-    label: 'A2',
+    type: 'duty_free',
+    name: 'Duty Free Shops',
+    shortName: 'Duty Free',
+    description: 'High-margin retail spending from departing & connecting passengers',
+    startLevel: 0,
+    maxLevel: 5,
+    baseCost: 1200,
+    costMult: 1.7,
+    incomePerPax: 0.55,
+    capacityPerLevel: 20,
+    comfortPerLevel: 2,
   },
   {
-    id: 'A3',
-    wx: 18,
-    wy: 9.5,
-    maxSize: 'M',
-    cost: 1200,
-    unlockedByDefault: false,
-    jetbridge: false,
-    heading: -Math.PI / 2,
-    label: 'A3',
+    type: 'toilets',
+    name: 'Restrooms / Toilets',
+    shortName: 'Toilets',
+    description: 'Keeps terminal comfort high during busy rush waves',
+    startLevel: 1,
+    maxLevel: 5,
+    baseCost: 700,
+    costMult: 1.65,
+    incomePerPax: 0,
+    capacityPerLevel: 120,
+    comfortPerLevel: 5,
   },
   {
-    id: 'A4',
-    wx: 22,
-    wy: 9.5,
-    maxSize: 'M',
-    cost: 2400,
-    unlockedByDefault: false,
-    jetbridge: true,
-    heading: -Math.PI / 2,
-    label: 'A4',
+    type: 'cafes',
+    name: 'Cafes & Dining',
+    shortName: 'Cafes',
+    description: 'Steady passenger income plus a cozy comfort boost',
+    startLevel: 0,
+    maxLevel: 5,
+    baseCost: 950,
+    costMult: 1.68,
+    incomePerPax: 0.4,
+    capacityPerLevel: 35,
+    comfortPerLevel: 4,
   },
   {
-    id: 'A5',
-    wx: 26,
-    wy: 9.5,
-    maxSize: 'M',
-    cost: 4200,
-    unlockedByDefault: false,
-    jetbridge: true,
-    heading: -Math.PI / 2,
-    label: 'A5',
+    type: 'taxis',
+    name: 'Taxi Stand',
+    shortName: 'Taxis',
+    description: 'Arrival transfer fees & visible yellow taxis lined up outside',
+    startLevel: 0,
+    maxLevel: 5,
+    baseCost: 900,
+    costMult: 1.65,
+    incomePerPax: 0.32,
+    capacityPerLevel: 45,
+    comfortPerLevel: 3,
   },
   {
-    id: 'A6',
-    wx: 30.5,
-    wy: 9.5,
-    maxSize: 'L',
-    cost: 7800,
-    unlockedByDefault: false,
-    jetbridge: true,
-    heading: -Math.PI / 2,
-    label: 'A6',
+    type: 'public_transport',
+    name: 'Public Transport',
+    shortName: 'Rail / Bus',
+    description: 'Airport express train adds massive passenger capacity & comfort',
+    startLevel: 0,
+    maxLevel: 5,
+    baseCost: 1600,
+    costMult: 1.8,
+    incomePerPax: 0.25,
+    capacityPerLevel: 200,
+    comfortPerLevel: 6,
+  },
+  {
+    type: 'parking',
+    name: 'Parking Lots',
+    shortName: 'Parking',
+    description: 'Multi-story garage earns parking fees & boosts capacity',
+    startLevel: 0,
+    maxLevel: 5,
+    baseCost: 1400,
+    costMult: 1.75,
+    incomePerPax: 0.38,
+    capacityPerLevel: 95,
+    comfortPerLevel: 2,
+  },
+  {
+    type: 'lounges',
+    name: 'Business Lounges',
+    shortName: 'Lounges',
+    description: 'Premium rooftop sky-lounge paying top income & comfort',
+    startLevel: 0,
+    maxLevel: 5,
+    baseCost: 2200,
+    costMult: 1.85,
+    incomePerPax: 0.85,
+    capacityPerLevel: 45,
+    comfortPerLevel: 6,
   },
 ];
+
+export const FACILITY_MAP: Record<FacilityType, FacilitySpec> = Object.fromEntries(
+  FACILITY_SPECS.map((f) => [f.type, f])
+) as Record<FacilityType, FacilitySpec>;
+
+export function getFacilityUpgradeCost(type: FacilityType, currentLevel: number): number {
+  const spec = FACILITY_MAP[type];
+  const steps = Math.max(0, currentLevel - spec.startLevel);
+  return Math.round((spec.baseCost * Math.pow(spec.costMult, steps)) / 50) * 50;
+}
+
+export function getDefaultFacilities(): Record<FacilityType, number> {
+  const out = {} as Record<FacilityType, number>;
+  for (const spec of FACILITY_SPECS) out[spec.type] = spec.startLevel;
+  return out;
+}
 
 export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
   bus: {
@@ -386,7 +598,7 @@ export function getVehiclePurchaseCost(type: VehicleType, currentCount: number):
 }
 
 export const CREW_SPEED_MAX_LEVEL = 5;
-export const CREW_SPEED_COSTS = [0, 900, 1800, 3200, 5200]; // index = currentLevel (1..4 -> upgrade to next)
+export const CREW_SPEED_COSTS = [0, 900, 1800, 3200, 5200];
 export const SUPERVISOR_COST = 1200;
 export const TOWER_ASSISTANT_COST = 5000;
 export const TOWER_ASSISTANT_MIN_LEVEL = 3;
@@ -412,15 +624,44 @@ export function getLevelFromXp(xp: number): number {
   return lvl;
 }
 
-export function getAirlineLoyaltyTier(loyaltyXp: number): { tier: number; nextTierXp: number; bonusPct: number } {
-  const thresholds = [0, 150, 400, 800, 1400, 2200];
-  let tier = 1;
-  for (let i = 1; i < thresholds.length; i++) {
-    if (loyaltyXp >= thresholds[i]) tier = i + 1;
+export interface AirlineRelationshipTier {
+  tier: number;
+  title: string;
+  minXp: number;
+  nextTierXp: number;
+  bonusPct: number;
+  slaGraceSec: number;
+  fineReductionPct: number;
+  trafficWeight: number;
+}
+
+export const AIRLINE_RELATIONSHIP_TIERS: AirlineRelationshipTier[] = [
+  { tier: 1, title: 'New Partner', minXp: 0, nextTierXp: 120, bonusPct: 0, slaGraceSec: 0, fineReductionPct: 0, trafficWeight: 1.0 },
+  { tier: 2, title: 'Preferred Carrier', minXp: 120, nextTierXp: 320, bonusPct: 8, slaGraceSec: 10, fineReductionPct: 0.1, trafficWeight: 1.25 },
+  { tier: 3, title: 'Key Partner', minXp: 320, nextTierXp: 650, bonusPct: 16, slaGraceSec: 20, fineReductionPct: 0.2, trafficWeight: 1.5 },
+  { tier: 4, title: 'Alliance Hub', minXp: 650, nextTierXp: 1100, bonusPct: 26, slaGraceSec: 30, fineReductionPct: 0.3, trafficWeight: 1.75 },
+  { tier: 5, title: 'Flagship Partner', minXp: 1100, nextTierXp: 1100, bonusPct: 38, slaGraceSec: 40, fineReductionPct: 0.4, trafficWeight: 2.0 },
+];
+
+export const AIRLINE_INVEST_GAIN = 85;
+
+export function getAirlineInvestCost(loyaltyXp: number): number {
+  const { tier } = getAirlineLoyaltyTier(loyaltyXp);
+  return 550 + (tier - 1) * 350;
+}
+
+export const AIRLINE_CONTRACT_TIERS = [
+  { level: 0, name: 'Standard', cost: 0, minTier: 1, bonusPct: 0, trafficMult: 1.0, speedMult: 1.0 },
+  { level: 1, name: 'Gold', cost: 1500, minTier: 2, bonusPct: 15, trafficMult: 1.5, speedMult: 1.0 },
+  { level: 2, name: 'Platinum', cost: 3500, minTier: 3, bonusPct: 30, trafficMult: 2.0, speedMult: 1.15 },
+];
+
+export function getAirlineLoyaltyTier(loyaltyXp: number): AirlineRelationshipTier {
+  let active = AIRLINE_RELATIONSHIP_TIERS[0];
+  for (const t of AIRLINE_RELATIONSHIP_TIERS) {
+    if (loyaltyXp >= t.minXp) active = t;
   }
-  const nextTierXp = tier < thresholds.length ? thresholds[tier] : thresholds[thresholds.length - 1];
-  const bonusPct = (tier - 1) * 5;
-  return { tier, nextTierXp, bonusPct };
+  return active;
 }
 
 export const STARTING_CASH = 2000;

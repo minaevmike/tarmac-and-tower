@@ -14,17 +14,33 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { AIRCRAFT_SPECS, AIRLINE_MAP, SERVICE_META, canFitStand } from '../game/data';
-import type { Flight, ServiceType, UISnapshot } from '../game/types';
+import {
+  AIRCRAFT_SIZE_META,
+  AIRCRAFT_SIZE_ORDER,
+  AIRCRAFT_SPECS,
+  AIRLINE_CONTRACT_TIERS,
+  AIRLINE_MAP,
+  SERVICE_META,
+  SIZE_ORDER,
+  SUPERVISOR_COST,
+  canFitStand,
+  getAirlineLoyaltyTier,
+} from '../game/data';
+import type { Flight, ServiceType, StandState, UISnapshot } from '../game/types';
 
 interface FlightPanelProps {
   snap: UISnapshot;
   onSelectFlight: (id: string | null) => void;
+  onSelectStand: (id: string | null) => void;
   onClearLanding: (id: string) => void;
   onAssignStand: (flightId: string, standId: string) => void;
   onDispatchService: (flightId: string, service: ServiceType) => void;
   onDispatchAll: (flightId: string) => void;
   onClearTakeoff: (id: string) => void;
+  onUnlockStand: (standId: string) => void;
+  onBuyAirBridge: (standId: string) => void;
+  onBuySupervisor: (standId: string) => void;
+  onToggleSupervisor: (standId: string) => void;
 }
 
 type FilterTab = 'arrivals' | 'ground' | 'departures';
@@ -45,12 +61,12 @@ function getServiceIcon(type: ServiceType) {
   }
 }
 
-function getFlightPhaseLabel(f: Flight): { label: string; tone: string } {
+function getFlightPhaseLabel(f: Flight, landingLabel: string, takeoffLabel: string): { label: string; tone: string } {
   switch (f.state) {
     case 'APPROACHING':
       return { label: 'Final Approach', tone: 'blue' };
     case 'LANDING':
-      return { label: 'Landing 08', tone: 'cyan' };
+      return { label: `Landing ${landingLabel}`, tone: 'cyan' };
     case 'WAIT_STAND':
       return { label: 'Assign Gate', tone: 'amber' };
     case 'TAXI_IN':
@@ -60,7 +76,7 @@ function getFlightPhaseLabel(f: Flight): { label: string; tone: string } {
     case 'PUSHBACK':
       return { label: 'Pushing Back', tone: 'cyan' };
     case 'TAXI_OUT':
-      return { label: 'Taxi to 08', tone: 'cyan' };
+      return { label: `Taxi → ${takeoffLabel}`, tone: 'cyan' };
     case 'HOLD_SHORT':
       return { label: 'Ready T/O', tone: 'emerald' };
     case 'TAKEOFF':
@@ -83,17 +99,27 @@ function isDeparture(f: Flight): boolean {
 export const FlightPanel: React.FC<FlightPanelProps> = ({
   snap,
   onSelectFlight,
+  onSelectStand,
   onClearLanding,
   onAssignStand,
   onDispatchService,
   onDispatchAll,
   onClearTakeoff,
+  onUnlockStand,
+  onBuyAirBridge,
+  onBuySupervisor,
+  onToggleSupervisor,
 }) => {
   const [tab, setTab] = useState<FilterTab>('arrivals');
 
   const selected = useMemo(
     () => snap.flights.find((f) => f.id === snap.selectedFlightId) ?? null,
     [snap.flights, snap.selectedFlightId]
+  );
+
+  const selectedStand = useMemo(
+    () => snap.stands.find((s) => s.id === snap.selectedStandId) ?? null,
+    [snap.stands, snap.selectedStandId]
   );
 
   const counts = useMemo(() => {
@@ -119,13 +145,18 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
   const renderSelectedCard = (f: Flight) => {
     const airline = AIRLINE_MAP[f.airlineIata];
     const spec = AIRCRAFT_SPECS[f.aircraftId];
-    const phase = getFlightPhaseLabel(f);
+    const tierInfo = getAirlineLoyaltyTier(snap.airlineLoyalty[f.airlineIata] ?? 0);
+    const cLv = snap.airlineContracts[f.airlineIata] ?? 0;
+    const contractName = AIRLINE_CONTRACT_TIERS[cLv]?.name ?? 'Standard';
+    const phase = getFlightPhaseLabel(f, snap.landingRwyLabel, snap.takeoffRwyLabel);
     const compatibleStands = snap.stands.filter(
       (s) => s.unlocked && !s.occupiedBy && (!s.reservedBy || s.reservedBy === f.id) && canFitStand(f.size, s.maxSize)
     );
     const readyServices = f.services.filter((t) => t.status === 'ready');
     const bonusRemaining = Math.max(0, f.turnaroundTarget - f.serviceTimer);
     const bonusPct = Math.max(0, Math.min(100, (bonusRemaining / Math.max(1, f.turnaroundTarget)) * 100));
+    const isDelayed = f.delaySeconds > 0;
+    const isSevere = f.delaySeconds > 45;
 
     return (
       <div className="selected-card">
@@ -135,19 +166,38 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
             <div className="sel-title-row">
               <span className="airline-dot" style={{ background: airline.tailColor }} />
               <strong className="sel-flight-no">{f.flightNumber}</strong>
-              <span className={`size-chip size-${f.size}`}>{f.size}</span>
+              <span
+                className={`size-chip size-${f.size}`}
+                title={`${AIRCRAFT_SIZE_META[f.size].label} (${AIRCRAFT_SIZE_META[f.size].seats}) · e.g. ${AIRCRAFT_SIZE_META[f.size].examples}`}
+              >
+                {f.size} · {AIRCRAFT_SIZE_META[f.size].label}
+              </span>
               {f.isCargo && <span className="cargo-chip">CARGO</span>}
+              {cLv === 1 && <span className="gold-chip">GOLD</span>}
+              {cLv >= 2 && <span className="plat-chip">PLAT</span>}
             </div>
             <div className="sel-sub">
-              {airline.name} · {spec.name}
+              {airline.name} · {spec.name} · T{tierInfo.tier} {tierInfo.title}
+              {cLv > 0 ? ` (${contractName})` : ''}
             </div>
             <div className="sel-route">
-              {isDeparture(f) ? `INN → ${f.destination}` : `${f.origin} → INN`}
+              {isDeparture(f) ? `${snap.currentAirportId} → ${f.destination}` : `${f.origin} → ${snap.currentAirportId}`}
               <span className="payout-tag">€{f.basePayout.toLocaleString()}</span>
+              {!f.isCargo && <span className="pax-mini">{f.pax} pax</span>}
             </div>
           </div>
           <div className="sel-right">
-            <span className={`phase-badge tone-${phase.tone}`}>{phase.label}</span>
+            {f.standId && f.state === 'SERVICING' ? (
+              <button
+                className={`phase-badge clickable tone-${phase.tone}`}
+                onClick={() => onSelectStand(f.standId)}
+                title={`View Stand ${f.standId} stats & upgrades`}
+              >
+                {phase.label}
+              </button>
+            ) : (
+              <span className={`phase-badge tone-${phase.tone}`}>{phase.label}</span>
+            )}
             <button
               className="close-mini"
               onClick={() => onSelectFlight(null)}
@@ -158,25 +208,29 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
           </div>
         </div>
 
-        {/* Approach clearance */}
         {f.state === 'APPROACHING' && (
           <div className="action-stack">
             <button
               className="big-action-btn sky"
-              disabled={snap.runwayOccupied}
+              disabled={snap.landingRwyBusy}
               onClick={() => onClearLanding(f.id)}
             >
               <PlaneLanding size={18} />
-              <span>{snap.runwayOccupied ? `Runway Busy (${snap.runwayOwnerLabel})` : 'Clear to Land · RWY 08'}</span>
+              <span>
+                {snap.landingRwyBusy
+                  ? `RWY ${snap.landingRwyLabel} Busy (${snap.landingRwyOwnerLabel})`
+                  : `Clear to Land · RWY ${snap.landingRwyLabel}`}
+              </span>
             </button>
           </div>
         )}
 
-        {/* Pre-assign or assign stand */}
         {!f.standId && (f.state === 'APPROACHING' || f.state === 'LANDING' || f.state === 'WAIT_STAND') && (
           <div className="stand-picker">
             <div className="mini-label">
-              {f.state === 'WAIT_STAND' ? 'Assign a Stand' : 'Pre-Assign Stand (Optional)'}
+              {f.state === 'WAIT_STAND'
+                ? `Assign a Stand (needs ${f.size}+)`
+                : `Pre-Assign Stand (needs ${f.size}+)`}
             </div>
             {compatibleStands.length === 0 ? (
               <div className="empty-hint">No free {f.size}-compatible stands right now.</div>
@@ -189,7 +243,7 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
                     onClick={() => onAssignStand(f.id, s.id)}
                   >
                     <strong>{s.id}</strong>
-                    <span>{s.maxSize}{s.jetbridge ? ' JB' : ''}</span>
+                    <span>{s.maxSize}{s.airBridgeInstalled ? ' AB' : ''}</span>
                   </button>
                 ))}
               </div>
@@ -197,13 +251,15 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
           </div>
         )}
 
-        {/* Servicing ground crew controls */}
         {f.state === 'SERVICING' && (
           <div className="service-section">
             <div className="bonus-row">
               <div className="bonus-label">
-                {f.onTimeBonusLost ? (
-                  <span className="cozy-note">Cozy mode — full base pay guaranteed</span>
+                {isDelayed ? (
+                  <span className={isSevere ? 'delay-severe' : 'delay-warn'}>
+                    {isSevere ? 'Severe Delay' : 'Delayed'} +{Math.ceil(f.delaySeconds)}s · Fine -€{f.delayPenaltyCash.toLocaleString()}
+                    {f.delayPenaltyRel > 0 ? ` · -${f.delayPenaltyRel} Rel` : ''}
+                  </span>
                 ) : (
                   <span className="bonus-good">
                     <Sparkles size={12} /> +20% On-Time Bonus · {Math.ceil(bonusRemaining)}s
@@ -212,8 +268,8 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
               </div>
               <div className="bonus-track">
                 <div
-                  className={`bonus-fill ${f.onTimeBonusLost ? 'muted' : ''}`}
-                  style={{ width: `${bonusPct}%` }}
+                  className={`bonus-fill ${isDelayed ? (isSevere ? 'severe' : 'warn') : ''}`}
+                  style={{ width: `${isDelayed ? 100 : bonusPct}%` }}
                 />
               </div>
             </div>
@@ -228,9 +284,10 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
             <div className="service-grid">
               {f.services.map((task) => {
                 const vType = SERVICE_META[task.type].vehicleType;
-                const avail = task.usesJetbridge && (task.type === 'deboard' || task.type === 'board')
-                  ? 'JB'
-                  : `${snap.vehicleSummary[vType].idle}/${snap.vehicleSummary[vType].total}`;
+                const avail =
+                  task.usesJetbridge && (task.type === 'deboard' || task.type === 'board')
+                    ? 'AB'
+                    : `${snap.vehicleSummary[vType].idle}/${snap.vehicleSummary[vType].total}`;
                 const isReady = task.status === 'ready';
                 const isDone = task.status === 'done';
                 const isBusy = task.status === 'active' || task.status === 'enroute';
@@ -245,7 +302,9 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
                   >
                     <div className="svc-top">
                       {isDone ? <CheckCircle2 size={15} /> : isLocked ? <Lock size={14} /> : getServiceIcon(task.type)}
-                      <span className="svc-avail">{isDone ? 'Done' : isBusy ? (task.status === 'enroute' ? 'En route' : `${Math.round(task.progress * 100)}%`) : avail}</span>
+                      <span className="svc-avail">
+                        {isDone ? 'Done' : isBusy ? (task.status === 'enroute' ? 'En route' : `${Math.round(task.progress * 100)}%`) : avail}
+                      </span>
                     </div>
                     <div className="svc-name">{task.label}</div>
                     {(isBusy || isDone) && (
@@ -260,16 +319,25 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
           </div>
         )}
 
-        {/* Departure clearance */}
         {f.state === 'HOLD_SHORT' && (
           <div className="action-stack">
+            {isDelayed && (
+              <div className={`delay-inline ${isSevere ? 'severe' : 'warn'}`}>
+                {isSevere ? 'Severe Delay' : 'Delayed'} +{Math.ceil(f.delaySeconds)}s · Fine -€{f.delayPenaltyCash.toLocaleString()}
+                {f.delayPenaltyRel > 0 ? ` · -${f.delayPenaltyRel} Rel` : ''}
+              </div>
+            )}
             <button
               className="big-action-btn emerald"
-              disabled={snap.runwayOccupied}
+              disabled={snap.takeoffRwyBusy}
               onClick={() => onClearTakeoff(f.id)}
             >
               <PlaneTakeoff size={18} />
-              <span>{snap.runwayOccupied ? `Runway Busy (${snap.runwayOwnerLabel})` : 'Clear for Takeoff · RWY 08'}</span>
+              <span>
+                {snap.takeoffRwyBusy
+                  ? `RWY ${snap.takeoffRwyLabel} Busy (${snap.takeoffRwyOwnerLabel})`
+                  : `Clear for Takeoff · RWY ${snap.takeoffRwyLabel}`}
+              </span>
             </button>
           </div>
         )}
@@ -286,9 +354,132 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
     );
   };
 
+  const renderSelectedStandCard = (s: StandState) => {
+    const compatSizes = AIRCRAFT_SIZE_ORDER.filter(
+      (sz) => SIZE_ORDER[sz] <= SIZE_ORDER[s.maxSize]
+    );
+    const meta = AIRCRAFT_SIZE_META[s.maxSize];
+    const linkedFlightId = s.occupiedBy ?? s.reservedBy;
+    const linkedFlight = linkedFlightId ? snap.flights.find((f) => f.id === linkedFlightId) ?? null : null;
+    const statusLabel = !s.unlocked
+      ? 'Locked'
+      : s.occupiedBy
+        ? 'Occupied'
+        : s.reservedBy
+          ? 'Reserved'
+          : 'Available';
+    const statusTone = !s.unlocked ? 'blue' : s.occupiedBy ? 'amber' : s.reservedBy ? 'cyan' : 'emerald';
+    const shortfall = Math.max(0, s.cost - snap.cash);
+
+    return (
+      <div className="selected-card">
+        <div className="sel-accent" style={{ background: !s.unlocked ? '#64748b' : '#38bdf8' }} />
+        <div className="sel-header">
+          <div>
+            <div className="sel-title-row">
+              <strong className="sel-flight-no">Stand {s.id}</strong>
+              <span className={`size-chip size-${s.maxSize}`}>
+                Up to {s.maxSize} · {meta.label}
+              </span>
+              {s.airBridgeInstalled && <span className="jb-chip">Air Bridge</span>}
+            </div>
+            <div className="sel-sub">
+              {s.unlocked
+                ? s.supervisorUnlocked
+                  ? `Auto-Crew ${s.supervisorEnabled ? 'ON' : 'OFF'} · Ready for ops`
+                  : 'Remote stand — tap below to upgrade'
+                : `Expansion pad at ${snap.airportShortName}`}
+            </div>
+          </div>
+          <div className="sel-right">
+            <span className={`phase-badge tone-${statusTone}`}>{statusLabel}</span>
+            <button
+              className="close-mini"
+              onClick={() => onSelectStand(null)}
+              aria-label="Close stand card"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+
+        <div className="stand-stats-grid">
+          <div className="stand-stat-box">
+            <span className="ss-label">Fits Aircraft</span>
+            <strong className="ss-val">{compatSizes.join(' · ')}</strong>
+            <span className="ss-sub">e.g. {meta.examples}</span>
+          </div>
+          <div className="stand-stat-box">
+            <span className="ss-label">Boarding</span>
+            <strong className="ss-val">
+              {s.airBridgeInstalled ? 'Air Bridge (+30%)' : s.jetbridge ? 'Includes Bridge' : 'Remote Bus'}
+            </strong>
+          </div>
+          <div className="stand-stat-box">
+            <span className="ss-label">Flights Handled</span>
+            <strong className="ss-val">{s.flightsHandled}</strong>
+          </div>
+          <div className="stand-stat-box">
+            <span className="ss-label">Revenue Earned</span>
+            <strong className="ss-val emerald">€{s.revenueEarned.toLocaleString()}</strong>
+          </div>
+        </div>
+
+        <div className="action-stack">
+          {!s.unlocked ? (
+            <button
+              className="big-action-btn emerald"
+              disabled={snap.cash < s.cost}
+              onClick={() => onUnlockStand(s.id)}
+            >
+              {snap.cash >= s.cost
+                ? `Buy Stand ${s.id} · €${s.cost.toLocaleString()}`
+                : `Need €${shortfall.toLocaleString()} more (€${s.cost.toLocaleString()})`}
+            </button>
+          ) : (
+            <>
+              {linkedFlight && (
+                <button className="big-action-btn sky" onClick={() => onSelectFlight(linkedFlight.id)}>
+                  View {linkedFlight.flightNumber} ({s.occupiedBy ? 'Parked' : 'Inbound'})
+                </button>
+              )}
+              <div className="stand-upgrade-row">
+                {!s.airBridgeInstalled && (
+                  <button
+                    className="buy-btn secondary"
+                    disabled={snap.cash < s.airBridgeCost}
+                    onClick={() => onBuyAirBridge(s.id)}
+                  >
+                    Air Bridge · €{s.airBridgeCost.toLocaleString()}
+                  </button>
+                )}
+                {!s.supervisorUnlocked ? (
+                  <button
+                    className="buy-btn"
+                    disabled={snap.cash < SUPERVISOR_COST}
+                    onClick={() => onBuySupervisor(s.id)}
+                  >
+                    Auto-Crew · €{SUPERVISOR_COST.toLocaleString()}
+                  </button>
+                ) : (
+                  <button
+                    className={`toggle-btn ${s.supervisorEnabled ? 'on' : ''}`}
+                    onClick={() => onToggleSupervisor(s.id)}
+                  >
+                    Auto-Crew {s.supervisorEnabled ? 'ON' : 'OFF'}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
-    <aside className={`flight-panel ${selected ? 'has-selected' : ''}`}>
-      {selected && renderSelectedCard(selected)}
+    <aside className={`flight-panel ${selected || selectedStand ? 'has-selected' : ''}`}>
+      {selected ? renderSelectedCard(selected) : selectedStand ? renderSelectedStandCard(selectedStand) : null}
 
       <div className="panel-tabs">
         <button
@@ -318,7 +509,7 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
           filteredFlights.map((f) => {
             const airline = AIRLINE_MAP[f.airlineIata];
             const spec = AIRCRAFT_SPECS[f.aircraftId];
-            const phase = getFlightPhaseLabel(f);
+            const phase = getFlightPhaseLabel(f, snap.landingRwyLabel, snap.takeoffRwyLabel);
             const activeSel = f.id === snap.selectedFlightId;
             return (
               <button
@@ -331,10 +522,22 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
                   <div className="strip-row">
                     <strong>{f.flightNumber}</strong>
                     <span className="strip-ac">{spec.shortName}</span>
-                    <span className={`size-chip tiny size-${f.size}`}>{f.size}</span>
+                    {f.delaySeconds > 0 && (
+                      <span className={`late-chip ${f.delaySeconds > 45 ? 'severe' : ''}`}>LATE</span>
+                    )}
+                    <span
+                      className={`size-chip tiny size-${f.size}`}
+                      title={`${AIRCRAFT_SIZE_META[f.size].label} (${AIRCRAFT_SIZE_META[f.size].seats})`}
+                    >
+                      {f.size}
+                    </span>
                   </div>
                   <div className="strip-row muted">
-                    <span>{isDeparture(f) ? `INN → ${f.destination}` : `${f.origin} → INN`}</span>
+                    <span>
+                      {isDeparture(f)
+                        ? `${snap.currentAirportId} → ${f.destination}`
+                        : `${f.origin} → ${snap.currentAirportId}`}
+                    </span>
                     <span className={`phase-text tone-${phase.tone}`}>{phase.label}</span>
                   </div>
                 </div>

@@ -51,11 +51,17 @@ export const App: React.FC = () => {
     let lastTime = performance.now();
     let uiTimer = 0;
 
+    let lastAirportVer = engine.airportVersion;
     const loop = (now: number) => {
       const realDt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
       engine.tick(realDt);
+      if (engine.airportVersion !== lastAirportVer) {
+        lastAirportVer = engine.airportVersion;
+        renderer.rebuildAirport(engine);
+        input.resetCamera();
+      }
       input.update(realDt);
       renderer.render(engine, overlayCtx, glCanvas.clientWidth, glCanvas.clientHeight);
 
@@ -90,6 +96,7 @@ export const App: React.FC = () => {
       } else if (e.key === 'Escape') {
         setShopOpen(false);
         engine.selectFlight(null);
+        engine.selectStand(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -223,11 +230,16 @@ export const App: React.FC = () => {
           <FlightPanel
             snap={snap}
             onSelectFlight={handleSelectFlight}
+            onSelectStand={(id) => engineRef.current?.selectStand(id)}
             onClearLanding={(id) => engineRef.current?.clearLanding(id)}
             onAssignStand={(fid, sid) => engineRef.current?.assignStand(fid, sid)}
             onDispatchService={(fid, svc: ServiceType) => engineRef.current?.dispatchService(fid, svc)}
             onDispatchAll={(fid) => engineRef.current?.dispatchAllReady(fid)}
             onClearTakeoff={(id) => engineRef.current?.clearTakeoff(id)}
+            onUnlockStand={(id) => engineRef.current?.unlockStand(id)}
+            onBuyAirBridge={(id) => engineRef.current?.buyAirBridge(id)}
+            onBuySupervisor={(id) => engineRef.current?.buySupervisor(id)}
+            onToggleSupervisor={(id) => engineRef.current?.toggleSupervisor(id)}
           />
         )}
       </div>
@@ -239,12 +251,18 @@ export const App: React.FC = () => {
           snap={snap}
           onChangeTab={setShopTab}
           onClose={() => setShopOpen(false)}
+          onUnlockAirport={(id) => engineRef.current?.unlockAirport(id)}
+          onSwitchAirport={(id) => engineRef.current?.switchAirport(id)}
           onUnlockStand={(id) => engineRef.current?.unlockStand(id)}
+          onBuyAirBridge={(id) => engineRef.current?.buyAirBridge(id)}
           onBuySupervisor={(id) => engineRef.current?.buySupervisor(id)}
           onToggleSupervisor={(id) => engineRef.current?.toggleSupervisor(id)}
+          onUpgradeFacility={(type) => engineRef.current?.upgradeFacility(type)}
           onBuyVehicle={(type) => engineRef.current?.buyVehicle(type)}
           onUpgradeCrewSpeed={() => engineRef.current?.upgradeCrewSpeed()}
           onUnlockAirline={(iata) => engineRef.current?.unlockAirline(iata)}
+          onInvestAirline={(iata) => engineRef.current?.investInAirline(iata)}
+          onUpgradeAirlineContract={(iata) => engineRef.current?.upgradeAirlineContract(iata)}
           onUnlockTowerAssistant={() => engineRef.current?.unlockTowerAssistant()}
           onToggleTowerAssistant={() => engineRef.current?.toggleTowerAssistant()}
           onSetTimeMode={(m) => engineRef.current?.setTimeMode(m)}

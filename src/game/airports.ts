@@ -1,0 +1,392 @@
+import type {
+  AircraftSize,
+  AirportConfig,
+  AirportId,
+  ServiceType,
+  StandSpec,
+  Vec2,
+} from './types';
+
+function makeStand(
+  id: string,
+  wx: number,
+  wy: number,
+  maxSize: AircraftSize,
+  cost: number,
+  unlockedByDefault: boolean,
+  jetbridge: boolean
+): StandSpec {
+  const bridgeCosts: Record<AircraftSize, number> = {
+    XS: 750,
+    S: 900,
+    M: 1400,
+    L: 2200,
+    XL: 3200,
+  };
+  return {
+    id,
+    wx,
+    wy,
+    maxSize,
+    cost,
+    unlockedByDefault,
+    jetbridge,
+    airBridgeCost: bridgeCosts[maxSize],
+    heading: -Math.PI / 2,
+    label: id,
+  };
+}
+
+export const AIRPORT_CONFIGS: Record<AirportId, AirportConfig> = {
+  INN: {
+    id: 'INN',
+    icao: 'LOWI',
+    name: 'Innsbruck Airport',
+    shortName: 'Innsbruck',
+    country: 'Austria',
+    biome: 'alpine',
+    tagline: 'Cozy Tyrol Alpine hub with single runway 08/26',
+    unlockCost: 0,
+    minLevel: 1,
+    payoutMult: 1.0,
+    maxAircraftSize: 'L',
+    runwayConfig: 'single',
+    landingRwyLabel: '08',
+    takeoffRwyLabel: '08',
+    landingRwy: { labelA: '08', labelB: '26', startX: 4.0, startY: 20.0, endX: 38.0, endY: 20.0, halfWidth: 1.55 },
+    takeoffRwy: { labelA: '08', labelB: '26', startX: 4.0, startY: 20.0, endX: 38.0, endY: 20.0, halfWidth: 1.55 },
+    taxiAlphaY: 15.6,
+    apronDepY: 13.0,
+    holdShortX: 5.2,
+    holdShortY: 17.8,
+    exitE1X: 25.0,
+    exitE2X: 33.8,
+    apronEntries: [16.0, 25.0, 33.8],
+    serviceRoadY: 7.45,
+    touchdownX: 11.0,
+    stands: [
+      makeStand('A1', 10.0, 9.5, 'S', 0, true, false),
+      makeStand('A2', 14.0, 9.5, 'S', 0, true, false),
+      makeStand('A3', 18.0, 9.5, 'M', 1200, false, false),
+      makeStand('A4', 22.0, 9.5, 'M', 2400, false, true),
+      makeStand('A5', 26.0, 9.5, 'M', 4200, false, true),
+      makeStand('A6', 30.5, 9.5, 'L', 7800, false, true),
+    ],
+  },
+  SMV: {
+    id: 'SMV',
+    icao: 'LSZS',
+    name: 'Samedan · St. Moritz',
+    shortName: 'St. Moritz',
+    country: 'Switzerland',
+    biome: 'swiss_snow',
+    tagline: 'High-altitude Swiss snow valley for VIP business & regional jets',
+    unlockCost: 6500,
+    minLevel: 2,
+    payoutMult: 1.35,
+    maxAircraftSize: 'M',
+    runwayConfig: 'single',
+    landingRwyLabel: '03',
+    takeoffRwyLabel: '03',
+    landingRwy: { labelA: '03', labelB: '21', startX: 4.0, startY: 20.0, endX: 37.0, endY: 20.0, halfWidth: 1.45 },
+    takeoffRwy: { labelA: '03', labelB: '21', startX: 4.0, startY: 20.0, endX: 37.0, endY: 20.0, halfWidth: 1.45 },
+    taxiAlphaY: 15.6,
+    apronDepY: 13.0,
+    holdShortX: 5.2,
+    holdShortY: 17.8,
+    exitE1X: 24.5,
+    exitE2X: 32.8,
+    apronEntries: [15.6, 24.5, 32.8],
+    serviceRoadY: 7.45,
+    touchdownX: 10.5,
+    preferredSizes: ['XS', 'S', 'M'],
+    stands: [
+      makeStand('S1', 10.0, 9.5, 'XS', 0, true, false),
+      makeStand('S2', 13.6, 9.5, 'S', 0, true, false),
+      makeStand('S3', 17.4, 9.5, 'S', 1400, false, false),
+      makeStand('S4', 21.4, 9.5, 'M', 2800, false, false),
+      makeStand('S5', 25.4, 9.5, 'M', 4400, false, true),
+      makeStand('S6', 29.8, 9.5, 'M', 6200, false, true),
+    ],
+  },
+  ZRH: {
+    id: 'ZRH',
+    icao: 'LSZH',
+    name: 'Zurich Airport',
+    shortName: 'Zurich',
+    country: 'Switzerland',
+    biome: 'swiss_hills',
+    tagline: 'Major Swiss hub with crossing runways 16 & 28 up to XL heavies',
+    unlockCost: 14000,
+    minLevel: 3,
+    payoutMult: 1.25,
+    maxAircraftSize: 'XL',
+    runwayConfig: 'crossing',
+    landingRwyLabel: '16',
+    takeoffRwyLabel: '28',
+    landingRwy: { labelA: '16', labelB: '34', startX: 4.0, startY: 20.6, endX: 38.5, endY: 20.6, halfWidth: 1.55 },
+    takeoffRwy: { labelA: '28', labelB: '10', startX: 5.2, startY: 17.8, endX: 35.5, endY: 25.6, halfWidth: 1.45 },
+    taxiAlphaY: 15.6,
+    apronDepY: 13.0,
+    holdShortX: 5.2,
+    holdShortY: 16.5,
+    exitE1X: 25.5,
+    exitE2X: 34.0,
+    apronEntries: [14.3, 25.5, 34.0, 37.4],
+    serviceRoadY: 7.45,
+    touchdownX: 11.5,
+    stands: [
+      makeStand('B1', 9.2, 9.5, 'S', 0, true, false),
+      makeStand('B2', 12.6, 9.5, 'M', 0, true, true),
+      makeStand('B3', 16.0, 9.5, 'M', 1800, true, true),
+      makeStand('B4', 19.6, 9.5, 'M', 3200, false, true),
+      makeStand('B5', 23.4, 9.5, 'L', 5500, false, true),
+      makeStand('B6', 27.6, 9.5, 'L', 8200, false, true),
+      makeStand('B7', 31.8, 9.5, 'XL', 12500, false, true),
+      makeStand('B8', 35.8, 9.5, 'XS', 2400, false, false),
+    ],
+  },
+  AMS: {
+    id: 'AMS',
+    icao: 'EHAM',
+    name: 'Amsterdam Schiphol',
+    shortName: 'Amsterdam',
+    country: 'Netherlands',
+    biome: 'dutch_polder',
+    tagline: 'Tulip fields, windmills & independent parallel runways 18R / 24',
+    unlockCost: 24000,
+    minLevel: 4,
+    payoutMult: 1.35,
+    maxAircraftSize: 'XL',
+    runwayConfig: 'parallel',
+    landingRwyLabel: '18R',
+    takeoffRwyLabel: '24',
+    landingRwy: { labelA: '18R', labelB: '36L', startX: 4.0, startY: 23.3, endX: 39.0, endY: 23.3, halfWidth: 1.55 },
+    takeoffRwy: { labelA: '24', labelB: '06', startX: 4.0, startY: 18.8, endX: 39.0, endY: 18.8, halfWidth: 1.45 },
+    taxiAlphaY: 15.6,
+    apronDepY: 13.0,
+    holdShortX: 5.2,
+    holdShortY: 17.0,
+    exitE1X: 26.0,
+    exitE2X: 34.4,
+    apronEntries: [14.3, 26.0, 34.4, 37.4],
+    serviceRoadY: 7.45,
+    touchdownX: 11.5,
+    stands: [
+      makeStand('C1', 9.2, 9.5, 'S', 0, true, false),
+      makeStand('C2', 12.6, 9.5, 'M', 0, true, true),
+      makeStand('C3', 16.0, 9.5, 'M', 2200, true, true),
+      makeStand('C4', 19.6, 9.5, 'M', 3600, false, true),
+      makeStand('C5', 23.4, 9.5, 'L', 6000, false, true),
+      makeStand('C6', 27.6, 9.5, 'L', 8800, false, true),
+      makeStand('C7', 31.8, 9.5, 'XL', 13500, false, true),
+      makeStand('C8', 35.8, 9.5, 'L', 9800, false, true),
+    ],
+  },
+  JFK: {
+    id: 'JFK',
+    icao: 'KJFK',
+    name: 'New York JFK',
+    shortName: 'New York',
+    country: 'United States',
+    biome: 'coastal_city',
+    tagline: 'Manhattan skyline gateway with crossing runways 13L & 22R',
+    unlockCost: 38000,
+    minLevel: 5,
+    payoutMult: 1.5,
+    maxAircraftSize: 'XL',
+    runwayConfig: 'crossing',
+    landingRwyLabel: '13L',
+    takeoffRwyLabel: '22R',
+    landingRwy: { labelA: '13L', labelB: '31R', startX: 4.0, startY: 20.6, endX: 39.0, endY: 20.6, halfWidth: 1.6 },
+    takeoffRwy: { labelA: '22R', labelB: '04L', startX: 5.2, startY: 17.8, endX: 35.5, endY: 25.6, halfWidth: 1.5 },
+    taxiAlphaY: 15.6,
+    apronDepY: 13.0,
+    holdShortX: 5.2,
+    holdShortY: 16.5,
+    exitE1X: 25.5,
+    exitE2X: 34.4,
+    apronEntries: [14.6, 25.5, 34.4, 37.6],
+    serviceRoadY: 7.45,
+    touchdownX: 11.5,
+    stands: [
+      makeStand('T1', 9.2, 9.5, 'M', 0, true, true),
+      makeStand('T2', 12.8, 9.5, 'M', 0, true, true),
+      makeStand('T3', 16.4, 9.5, 'L', 3500, true, true),
+      makeStand('T4', 20.4, 9.5, 'L', 6500, false, true),
+      makeStand('T5', 24.4, 9.5, 'L', 9000, false, true),
+      makeStand('T6', 28.4, 9.5, 'XL', 14500, false, true),
+      makeStand('T7', 32.6, 9.5, 'XL', 18000, false, true),
+      makeStand('T8', 36.2, 9.5, 'M', 4800, false, true),
+    ],
+  },
+  DXB: {
+    id: 'DXB',
+    icao: 'OMDB',
+    name: 'Dubai International',
+    shortName: 'Dubai',
+    country: 'UAE',
+    biome: 'desert_skyline',
+    tagline: 'Super-hub oasis with independent parallel mega-runways 12L / 12R',
+    unlockCost: 55000,
+    minLevel: 6,
+    payoutMult: 1.65,
+    maxAircraftSize: 'XL',
+    runwayConfig: 'parallel',
+    landingRwyLabel: '12L',
+    takeoffRwyLabel: '12R',
+    landingRwy: { labelA: '12L', labelB: '30R', startX: 4.0, startY: 23.3, endX: 39.5, endY: 23.3, halfWidth: 1.65 },
+    takeoffRwy: { labelA: '12R', labelB: '30L', startX: 4.0, startY: 18.8, endX: 39.5, endY: 18.8, halfWidth: 1.55 },
+    taxiAlphaY: 15.6,
+    apronDepY: 13.0,
+    holdShortX: 5.2,
+    holdShortY: 17.0,
+    exitE1X: 26.2,
+    exitE2X: 34.8,
+    apronEntries: [14.8, 26.2, 34.8, 38.0],
+    serviceRoadY: 7.45,
+    touchdownX: 11.5,
+    stands: [
+      makeStand('D1', 9.2, 9.5, 'M', 0, true, true),
+      makeStand('D2', 12.8, 9.5, 'L', 0, true, true),
+      makeStand('D3', 16.8, 9.5, 'L', 4500, true, true),
+      makeStand('D4', 20.8, 9.5, 'XL', 11000, false, true),
+      makeStand('D5', 24.8, 9.5, 'L', 8500, false, true),
+      makeStand('D6', 28.8, 9.5, 'XL', 16000, false, true),
+      makeStand('D7', 33.0, 9.5, 'XL', 20000, false, true),
+      makeStand('D8', 36.8, 9.5, 'L', 12000, false, true),
+    ],
+  },
+};
+
+export const AIRPORT_ORDER: AirportId[] = ['INN', 'SMV', 'ZRH', 'AMS', 'JFK', 'DXB'];
+
+export function chooseRunwayExitX(cfg: AirportConfig, size: AircraftSize, standWx?: number): number {
+  if (size !== 'XS' && size !== 'S') return cfg.exitE2X;
+  if (standWx !== undefined && standWx >= 24.5) return cfg.exitE2X;
+  return cfg.exitE1X;
+}
+
+export function buildApproachPath(cfg: AirportConfig): Vec2[] {
+  return [{ x: cfg.touchdownX, y: cfg.landingRwy.startY }];
+}
+
+export function buildLandingRolloutPath(cfg: AirportConfig, exitX: number): Vec2[] {
+  return [
+    { x: exitX, y: cfg.landingRwy.startY },
+    { x: exitX, y: cfg.taxiAlphaY },
+  ];
+}
+
+export function buildTaxiToStandPath(cfg: AirportConfig, fromX: number, fromY: number, stand: StandSpec): Vec2[] {
+  const entryX =
+    cfg.apronEntries.find((ex) => ex >= stand.wx - 0.05) ??
+    cfg.apronEntries[cfg.apronEntries.length - 1];
+
+  const raw: Vec2[] = [];
+  if (fromY > cfg.taxiAlphaY + 0.4) {
+    raw.push({ x: fromX, y: cfg.taxiAlphaY });
+  }
+  raw.push({ x: entryX, y: cfg.taxiAlphaY });
+  raw.push({ x: entryX, y: cfg.apronDepY });
+  raw.push({ x: stand.wx, y: cfg.apronDepY });
+  raw.push({ x: stand.wx, y: stand.wy });
+
+  const pts: Vec2[] = [];
+  let prevX = fromX;
+  let prevY = fromY;
+  for (const p of raw) {
+    if (Math.hypot(p.x - prevX, p.y - prevY) >= 0.12) {
+      pts.push(p);
+      prevX = p.x;
+      prevY = p.y;
+    }
+  }
+  if (pts.length === 0) {
+    pts.push({ x: stand.wx, y: stand.wy });
+  }
+  return pts;
+}
+
+export function buildWaitStandPath(cfg: AirportConfig, fromX: number, fromY: number): Vec2[] {
+  const pts: Vec2[] = [];
+  if (fromY > cfg.taxiAlphaY + 0.4) {
+    pts.push({ x: fromX, y: cfg.taxiAlphaY });
+  }
+  const holdX =
+    fromX > cfg.exitE1X + 2.0 ? cfg.exitE2X - 1.8 : Math.min(fromX, cfg.exitE1X - 1.8);
+  pts.push({ x: holdX, y: cfg.taxiAlphaY });
+  return pts;
+}
+
+export function buildPushbackPath(cfg: AirportConfig, stand: StandSpec): Vec2[] {
+  return [
+    { x: stand.wx, y: cfg.apronDepY },
+    { x: stand.wx - 1.2, y: cfg.apronDepY },
+  ];
+}
+
+export function buildTaxiToHoldShortPath(cfg: AirportConfig, fromX: number): Vec2[] {
+  return [
+    { x: Math.min(fromX, cfg.holdShortX), y: cfg.apronDepY },
+    { x: cfg.holdShortX, y: cfg.holdShortY },
+  ];
+}
+
+export function buildTakeoffPath(cfg: AirportConfig): Vec2[] {
+  const r = cfg.takeoffRwy;
+  const dx = r.endX - r.startX;
+  const dy = r.endY - r.startY;
+  const liftFrac = 0.78;
+  return [
+    { x: r.startX + 1.0, y: r.startY + (dy / Math.max(1, dx)) * 1.0 },
+    { x: r.startX + dx * liftFrac, y: r.startY + dy * liftFrac },
+    { x: r.endX + 18.0, y: r.endY + (dy / Math.max(1, dx)) * 18.0 },
+  ];
+}
+
+export function getServiceDockOffset(service: ServiceType): Vec2 {
+  switch (service) {
+    case 'deboard':
+    case 'board':
+      return { x: -1.15, y: 0.25 };
+    case 'baggage':
+      return { x: 1.05, y: 0.72 };
+    case 'fuel':
+      return { x: 1.35, y: -0.05 };
+    case 'catering':
+      return { x: -1.05, y: -0.78 };
+    case 'pushback':
+      return { x: 0.0, y: -1.18 };
+  }
+}
+
+export function getVehicleHomePos(cfg: AirportConfig, type: string, index: number): Vec2 {
+  if (type === 'fuel') {
+    return { x: 34.4 + (index % 3) * 0.85, y: cfg.serviceRoadY - (index >= 3 ? 0.55 : 0) };
+  }
+  return { x: 4.5 + (index % 4) * 0.78, y: cfg.serviceRoadY - (index >= 4 ? 0.5 : 0) };
+}
+
+export function buildVehicleToStandPath(
+  cfg: AirportConfig,
+  from: Vec2,
+  stand: StandSpec,
+  service: ServiceType
+): Vec2[] {
+  const offset = getServiceDockOffset(service);
+  const dock: Vec2 = { x: stand.wx + offset.x, y: stand.wy + offset.y };
+  return [
+    { x: from.x, y: cfg.serviceRoadY },
+    { x: dock.x, y: cfg.serviceRoadY },
+    dock,
+  ];
+}
+
+export function buildVehicleReturnPath(cfg: AirportConfig, from: Vec2, home: Vec2): Vec2[] {
+  return [
+    { x: from.x, y: cfg.serviceRoadY },
+    { x: home.x, y: cfg.serviceRoadY },
+    home,
+  ];
+}

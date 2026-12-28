@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { AircraftSpec } from './types';
 
 function seededRandom(seed: number): () => number {
   let s = seed % 2147483647;
@@ -127,7 +128,13 @@ export function createConcreteApronTexture(): THREE.CanvasTexture {
   return finalizeTexture(c, 5, 2, true);
 }
 
-export function createRunwayTexture(): THREE.CanvasTexture {
+const runwayTexCache = new Map<string, THREE.CanvasTexture>();
+
+export function createRunwayTexture(labelA = '08', labelB = '26'): THREE.CanvasTexture {
+  const key = `${labelA}_${labelB}`;
+  const cached = runwayTexCache.get(key);
+  if (cached) return cached;
+
   const W = 2048;
   const H = 256;
   const c = document.createElement('canvas');
@@ -162,7 +169,7 @@ export function createRunwayTexture(): THREE.CanvasTexture {
   ctx.fillRect(14, 14, W - 28, 7);
   ctx.fillRect(14, H - 21, W - 28, 7);
 
-  // Threshold zebra bars (west 08 & east 26)
+  // Threshold zebra bars
   for (let i = 0; i < 6; i++) {
     if (i === 3) continue;
     const y = 32 + i * 32;
@@ -182,25 +189,27 @@ export function createRunwayTexture(): THREE.CanvasTexture {
     ctx.fillRect(x, H / 2 - 5, 62, 10);
   }
 
-  // Crisp "08" and "26" runway numerals oriented facing approach direction
+  // Dynamic runway numerals
   ctx.fillStyle = 'rgba(248,250,252,0.94)';
-  ctx.font = '900 84px system-ui, Arial, sans-serif';
+  ctx.font = labelA.length > 2 ? '900 72px system-ui, Arial, sans-serif' : '900 84px system-ui, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   ctx.save();
   ctx.translate(200, H / 2);
   ctx.rotate(Math.PI / 2);
-  ctx.fillText('08', 0, 0);
+  ctx.fillText(labelA, 0, 0);
   ctx.restore();
 
   ctx.save();
   ctx.translate(W - 200, H / 2);
   ctx.rotate(-Math.PI / 2);
-  ctx.fillText('26', 0, 0);
+  ctx.fillText(labelB, 0, 0);
   ctx.restore();
 
-  return finalizeTexture(c, 1, 1, true);
+  const tex = finalizeTexture(c, 1, 1, true);
+  runwayTexCache.set(key, tex);
+  return tex;
 }
 
 const tailCache = new Map<string, THREE.CanvasTexture>();
@@ -283,9 +292,47 @@ export function getTailLiveryTexture(iata: string, tailColor: string): THREE.Can
     ctx.arc(128, 128, 56, 0, Math.PI * 1.4);
     ctx.stroke();
   } else if (iata === 'U2') {
-    // easyJet subtle white italic bar
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(36, 110, 184, 34);
+  } else if (iata === 'EK') {
+    // Emirates UAE flag horizontal tail bands
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 62, size, 132);
+    ctx.fillStyle = '#009739';
+    ctx.fillRect(0, 62, size, 44);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 150, size, 44);
+    ctx.fillStyle = '#d71921';
+    ctx.fillRect(0, 62, 60, 132);
+  } else if (iata === 'DL') {
+    // Delta bold red widget triangle
+    ctx.fillStyle = '#e11d48';
+    ctx.beginPath();
+    ctx.moveTo(128, 50);
+    ctx.lineTo(208, 196);
+    ctx.lineTo(48, 196);
+    ctx.closePath();
+    ctx.fill();
+  } else if (iata === 'UA') {
+    // United gold/cyan globe stripes
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(128, 128, 62, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(66, 128);
+    ctx.lineTo(190, 128);
+    ctx.stroke();
+  } else if (iata === 'NJ') {
+    // Alpine Executive gold chevron
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 20;
+    ctx.beginPath();
+    ctx.moveTo(50, 180);
+    ctx.lineTo(128, 92);
+    ctx.lineTo(206, 180);
+    ctx.stroke();
   }
 
   const tex = finalizeTexture(c, 1, 1, true);
@@ -293,7 +340,12 @@ export function getTailLiveryTexture(iata: string, tailColor: string): THREE.Can
   return tex;
 }
 
-export function createTerminalSignTexture(): THREE.CanvasTexture {
+const signTexCache = new Map<string, THREE.CanvasTexture>();
+
+export function createTerminalSignTexture(title = 'INNSBRUCK · INN'): THREE.CanvasTexture {
+  const cached = signTexCache.get(title);
+  if (cached) return cached;
+
   const W = 512;
   const H = 96;
   const c = document.createElement('canvas');
@@ -306,11 +358,13 @@ export function createTerminalSignTexture(): THREE.CanvasTexture {
   ctx.lineWidth = 4;
   ctx.strokeRect(4, 4, W - 8, H - 8);
   ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 44px system-ui, Arial, sans-serif';
+  ctx.font = title.length > 16 ? '800 38px system-ui, Arial, sans-serif' : '800 44px system-ui, Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('INNSBRUCK · INN', W / 2, H / 2 + 2);
-  return finalizeTexture(c, 1, 1, true);
+  ctx.fillText(title, W / 2, H / 2 + 2);
+  const tex = finalizeTexture(c, 1, 1, true);
+  signTexCache.set(title, tex);
+  return tex;
 }
 
 export function createWaterTexture(): THREE.CanvasTexture {
@@ -336,4 +390,562 @@ export function createWaterTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
   return finalizeTexture(c, 8, 1.5, true);
+}
+
+export interface FuselageLiverySet {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+}
+
+const fuselageCache = new Map<string, FuselageLiverySet>();
+
+function drawRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+/**
+ * Generates paired 1024x512 fuselage color + emissive textures for sculpted BufferGeometry.
+ * UV convention (flipY = false):
+ *   u = 0 (tail) -> 1 (nose)
+ *   v = 0 (top spine), 0.25 (starboard +Z), 0.50 (bottom belly), 0.75 (port -Z)
+ * Starboard is drawn upright in y ∈ [0, H/2]; port is flipped vertically so u=0 (tail)->u=1 (nose)
+ * stays identically aligned, and text is drawn mirrored in local X so airline titles read upright
+ * & left-to-right on BOTH sides of the jet.
+ */
+export function getFuselageLiveryTextures(
+  iata: string,
+  spec: AircraftSpec,
+  isCargo: boolean
+): FuselageLiverySet {
+  const key = `${iata}_${spec.id}_${isCargo ? 'C' : 'P'}`;
+  const cached = fuselageCache.get(key);
+  if (cached) return cached;
+
+  const W = 1024;
+  const H = 512;
+  const halfH = H / 2;
+
+  const colCanvas = document.createElement('canvas');
+  colCanvas.width = W;
+  colCanvas.height = H;
+  const ctx = colCanvas.getContext('2d')!;
+
+  const emCanvas = document.createElement('canvas');
+  emCanvas.width = W;
+  emCanvas.height = H;
+  const emCtx = emCanvas.getContext('2d')!;
+  emCtx.fillStyle = '#000000';
+  emCtx.fillRect(0, 0, W, H);
+
+  // Base fuselage paint
+  const baseWhite =
+    iata === 'KL'
+      ? '#00a1de'
+      : iata === 'D0'
+        ? '#ffd000'
+        : iata === 'EK'
+          ? '#faf9f5'
+          : '#f8fafc';
+  ctx.fillStyle = baseWhite;
+  ctx.fillRect(0, 0, W, H);
+
+  const rand = seededRandom(iata.charCodeAt(0) * 313 + spec.id.charCodeAt(0) * 97);
+
+  // Paint one half-band: y=0 top spine, y=128 mid-side, y=256 bottom belly, x=0 tail, x=1024 nose
+  const drawSide = (c: CanvasRenderingContext2D, e: CanvasRenderingContext2D, isPort: boolean) => {
+    // Helper so text reads upright & left-to-right on BOTH starboard (+Z) and port (-Z)
+    // On port (under translate(0,H)+scale(1,-1)), left-to-right visually goes from larger x toward smaller x.
+    const drawUprightText = (
+      text: string,
+      x: number,
+      y: number,
+      align: 'left' | 'center' | 'right',
+      font: string,
+      color: string
+    ) => {
+      c.save();
+      c.font = font;
+      c.fillStyle = color;
+      c.textBaseline = 'middle';
+      if (!isPort) {
+        c.textAlign = align;
+        c.fillText(text, x, y);
+      } else {
+        // Map align so the title occupies the same forward fuselage window on port
+        const tw = c.measureText(text).width;
+        const anchorX = align === 'left' ? x + tw : align === 'right' ? x - tw : x;
+        c.translate(anchorX, y);
+        c.scale(-1, 1);
+        c.textAlign = align;
+        c.fillText(text, 0, 0);
+      }
+      c.restore();
+    };
+
+    // 1. Subtle fuselage cylindrical shading along top-to-bottom
+    const shadeGrad = c.createLinearGradient(0, 0, 0, halfH);
+    shadeGrad.addColorStop(0.0, 'rgba(255,255,255,0.14)');
+    shadeGrad.addColorStop(0.45, 'rgba(255,255,255,0.0)');
+    shadeGrad.addColorStop(0.82, 'rgba(15,23,42,0.08)');
+    shadeGrad.addColorStop(1.0, 'rgba(15,23,42,0.18)');
+    c.fillStyle = shadeGrad;
+    c.fillRect(0, 0, W, halfH);
+
+    // 2. Carrier-specific livery sweeps, bellies, and cheatlines
+    if (iata === 'OS') {
+      // Austrian: crisp white upper + iconic bright red lower belly curving up at tail
+      c.fillStyle = '#d91f26';
+      c.beginPath();
+      c.moveTo(0, 118);
+      c.quadraticCurveTo(220, 152, 420, 156);
+      c.lineTo(1024, 156);
+      c.lineTo(1024, halfH);
+      c.lineTo(0, halfH);
+      c.closePath();
+      c.fill();
+      // Subtle turquoise/sky accent wave separating belly
+      c.strokeStyle = '#e2e8f0';
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(0, 116);
+      c.quadraticCurveTo(220, 150, 420, 154);
+      c.lineTo(1024, 154);
+      c.stroke();
+    } else if (iata === 'LH') {
+      // Lufthansa: modern navy sweeping tail & aft belly transition + silver-grey belly
+      c.fillStyle = '#e2e8f0';
+      c.fillRect(0, 168, W, halfH - 168);
+      c.fillStyle = '#05164d';
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(315, 0);
+      c.quadraticCurveTo(265, 118, 170, 198);
+      c.lineTo(0, 224);
+      c.closePath();
+      c.fill();
+      // Subtle gold accent line at sweep edge
+      c.strokeStyle = '#f5b700';
+      c.lineWidth = 3;
+      c.beginPath();
+      c.moveTo(315, 0);
+      c.quadraticCurveTo(265, 118, 170, 198);
+      c.stroke();
+    } else if (iata === 'LX') {
+      // SWISS: clean white body, soft grey belly, thin red pinstripe
+      c.fillStyle = '#e5e7eb';
+      c.fillRect(0, 170, W, halfH - 170);
+      c.fillStyle = '#cc1417';
+      c.fillRect(0, 168, W, 3);
+    } else if (iata === 'U2') {
+      // easyJet: crisp white with energetic diagonal orange tail/aft sweep
+      c.fillStyle = '#ff6600';
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.lineTo(300, 0);
+      c.quadraticCurveTo(325, 132, 410, halfH);
+      c.lineTo(0, halfH);
+      c.closePath();
+      c.fill();
+    } else if (iata === 'KL') {
+      // KLM: sky-blue crown/side, dark-blue cheatline, pure white lower belly
+      c.fillStyle = '#f8fafc';
+      c.fillRect(0, 150, W, halfH - 150);
+      c.fillStyle = '#034f84';
+      c.fillRect(0, 140, W, 11);
+      c.fillStyle = '#38bdf8';
+      c.fillRect(0, 134, W, 6);
+    } else if (iata === 'BA') {
+      // British Airways: midnight navy belly curving up aft + crimson ribbon forward
+      c.fillStyle = '#0f2d6b';
+      c.beginPath();
+      c.moveTo(0, 152);
+      c.quadraticCurveTo(260, 170, 520, 166);
+      c.lineTo(1024, 166);
+      c.lineTo(1024, halfH);
+      c.lineTo(0, halfH);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#e11d48';
+      c.beginPath();
+      c.moveTo(680, 90);
+      c.quadraticCurveTo(790, 74, 870, 92);
+      c.quadraticCurveTo(785, 86, 680, 100);
+      c.closePath();
+      c.fill();
+    } else if (iata === 'HV') {
+      // Transavia: bold emerald belly sweeping up near tail
+      c.fillStyle = '#00b159';
+      c.beginPath();
+      c.moveTo(0, 126);
+      c.quadraticCurveTo(240, 156, 460, 162);
+      c.lineTo(1024, 162);
+      c.lineTo(1024, halfH);
+      c.lineTo(0, halfH);
+      c.closePath();
+      c.fill();
+    } else if (iata === 'EK') {
+      // Emirates: subtle champagne-gold cheatline, pearlescent belly + red emblem strip
+      c.fillStyle = '#ebe8e0';
+      c.fillRect(0, 172, W, halfH - 172);
+      c.fillStyle = '#d4af37';
+      c.fillRect(0, 146, W, 4);
+      c.fillStyle = '#d71921';
+      c.fillRect(0, 152, W, 2);
+      c.fillStyle = '#d71921';
+      drawRoundRect(c, 520, 198, 220, 26, 6);
+      c.fill();
+      drawUprightText('EMIRATES', 630, 211, 'center', '800 16px system-ui, Arial, sans-serif', '#ffffff');
+    } else if (iata === 'DL') {
+      // Delta: deep navy lower belly with gentle upward tail curve
+      c.fillStyle = '#003366';
+      c.beginPath();
+      c.moveTo(0, 134);
+      c.quadraticCurveTo(250, 158, 490, 162);
+      c.lineTo(1024, 162);
+      c.lineTo(1024, halfH);
+      c.lineTo(0, halfH);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#e11d48';
+      c.fillRect(0, 158, W, 3);
+    } else if (iata === 'UA') {
+      // United: modern swooping blue/cyan belt + metallic grey belly
+      c.fillStyle = '#cbd5e1';
+      c.fillRect(0, 168, W, halfH - 168);
+      c.fillStyle = '#005daa';
+      c.beginPath();
+      c.moveTo(0, 108);
+      c.quadraticCurveTo(280, 154, 620, 164);
+      c.lineTo(1024, 164);
+      c.lineTo(1024, 178);
+      c.lineTo(0, 178);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#38bdf8';
+      c.fillRect(360, 160, 664, 4);
+    } else if (iata === 'D0') {
+      // DHL: iconic red twin horizontal speed stripes across yellow cargo hull
+      c.fillStyle = '#d40511';
+      c.fillRect(0, 126, W, 11);
+      c.fillRect(0, 144, W, 11);
+      c.fillStyle = '#eab308';
+      c.fillRect(0, 178, W, halfH - 178);
+    } else if (iata === 'NJ') {
+      // Alpine Executive: sleek charcoal & gold cheatlines sweeping to tail
+      c.fillStyle = '#1e293b';
+      c.beginPath();
+      c.moveTo(0, 82);
+      c.quadraticCurveTo(180, 134, 420, 148);
+      c.lineTo(1024, 148);
+      c.lineTo(1024, 158);
+      c.lineTo(0, 158);
+      c.closePath();
+      c.fill();
+      c.fillStyle = '#f59e0b';
+      c.fillRect(140, 142, 884, 5);
+      c.fillStyle = '#cbd5e1';
+      c.fillRect(0, 168, W, halfH - 168);
+    }
+
+    // 3. Subtle skin panel frame seams
+    c.strokeStyle = iata === 'D0' ? 'rgba(120, 53, 15, 0.14)' : 'rgba(15, 23, 42, 0.08)';
+    c.lineWidth = 1.2;
+    for (let px = 120; px < 940; px += 74) {
+      c.beginPath();
+      c.moveTo(px, 0);
+      c.lineTo(px, halfH);
+      c.stroke();
+    }
+
+    // Radome nose cone seam
+    c.strokeStyle = iata === 'KL' ? 'rgba(255,255,255,0.28)' : 'rgba(15,23,42,0.22)';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(956, 0);
+    c.quadraticCurveTo(944, 128, 956, halfH);
+    c.stroke();
+
+    // 4. Bold readable airline titles forward above windows
+    if (iata === 'D0') {
+      drawUprightText('DHL', 540, 92, 'center', 'italic 900 44px system-ui, Arial, sans-serif', '#d40511');
+    } else if (iata === 'NJ') {
+      drawUprightText('ALPINE EXEC', 530, 82, 'left', 'italic 700 20px system-ui, Arial, sans-serif', '#1e293b');
+    } else {
+      const titleMap: Record<string, { text: string; color: string; size: number; italic?: boolean; x: number; y: number }> = {
+        OS: { text: 'AUSTRIAN', color: '#d91f26', size: 28, x: 560, y: 74 },
+        LH: { text: 'Lufthansa', color: '#05164d', size: 30, x: 556, y: 76 },
+        LX: { text: 'SWISS', color: '#cc1417', size: 30, x: 580, y: 75 },
+        U2: { text: 'easyJet', color: '#ff6600', size: 30, x: 555, y: 76 },
+        KL: { text: 'KLM', color: '#ffffff', size: 34, x: 585, y: 72 },
+        BA: { text: 'BRITISH AIRWAYS', color: '#0f2d6b', size: 21, x: 515, y: 76 },
+        HV: { text: 'transavia', color: '#00b159', size: 28, x: 545, y: 75 },
+        EK: { text: 'Emirates', color: '#b8860b', size: 34, x: 548, y: 72 },
+        DL: { text: 'DELTA', color: '#003366', size: 30, x: 568, y: 75 },
+        UA: { text: 'UNITED', color: '#005daa', size: 28, x: 568, y: 75 },
+      };
+      const t = titleMap[iata];
+      if (t) {
+        const font = `${t.italic ? 'italic ' : ''}800 ${t.size}px system-ui, Arial, sans-serif`;
+        // Adjust slightly higher for double-deck A380 so titles sit cleanly between/above decks
+        const ty = spec.isDoubleDeck ? 46 : spec.hasHump ? 86 : t.y;
+        drawUprightText(t.text, t.x, ty, 'left', font, t.color);
+
+        c.font = font;
+        const tw = c.measureText(t.text).width;
+        const emblemX = isPort ? t.x + tw + 18 : t.x - 16;
+
+        // Crisp mini Swiss flag square next to SWISS title
+        if (iata === 'LX') {
+          c.fillStyle = '#cc1417';
+          c.fillRect(emblemX - 11, ty - 11, 22, 22);
+          c.fillStyle = '#ffffff';
+          c.fillRect(emblemX - 3, ty - 7, 6, 14);
+          c.fillRect(emblemX - 7, ty - 3, 14, 6);
+        }
+        // Crisp mini red Delta widget next to DELTA title
+        if (iata === 'DL') {
+          c.fillStyle = '#e11d48';
+          c.beginPath();
+          c.moveTo(emblemX, ty - 10);
+          c.lineTo(emblemX + 10, ty + 9);
+          c.lineTo(emblemX - 10, ty + 9);
+          c.closePath();
+          c.fill();
+        }
+      }
+    }
+
+    // 5. Cabin door outlines (authentic airliner entry & overwing doors)
+    const doorStroke = iata === 'KL' ? 'rgba(255,255,255,0.62)' : 'rgba(30,41,59,0.5)';
+    const doorFill = iata === 'KL' ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)';
+    const drawDoor = (dx: number, dy: number, dw: number, dh: number) => {
+      c.fillStyle = doorFill;
+      c.strokeStyle = doorStroke;
+      c.lineWidth = 2;
+      drawRoundRect(c, dx, dy, dw, dh, 4);
+      c.fill();
+      c.stroke();
+      // Tiny door porthole window
+      c.fillStyle = '#0f172a';
+      c.fillRect(dx + dw * 0.34, dy + dh * 0.22, dw * 0.32, dh * 0.16);
+    };
+
+    if (spec.isDoubleDeck) {
+      drawDoor(768, 98, 19, 36);
+      drawDoor(568, 98, 19, 36);
+      drawDoor(310, 98, 19, 36);
+      drawDoor(720, 56, 17, 30);
+      drawDoor(480, 56, 17, 30);
+      drawDoor(300, 56, 17, 30);
+    } else if (spec.size === 'XS') {
+      drawDoor(710, 94, 18, 36);
+    } else {
+      drawDoor(772, 92, 16, 36);
+      if (spec.isWidebody) {
+        drawDoor(596, 92, 16, 36);
+        drawDoor(422, 92, 16, 36);
+      } else {
+        drawDoor(526, 94, 14, 30); // overwing exit
+      }
+      drawDoor(308, 92, 16, 36);
+    }
+
+    // 6. Individual rounded oval cabin windows (+ matching warm emissive night glow!)
+    if (!isCargo) {
+      const drawWindowRow = (
+        xStart: number,
+        xEnd: number,
+        wy: number,
+        ww: number,
+        wh: number,
+        step: number,
+        skipRanges: Array<[number, number]>
+      ) => {
+        for (let wx = xStart; wx <= xEnd; wx += step) {
+          if (skipRanges.some(([a, b]) => wx >= a && wx <= b)) continue;
+          // Dark tinted glass frame
+          c.fillStyle = '#0f172a';
+          drawRoundRect(c, wx - ww / 2, wy - wh / 2, ww, wh, ww * 0.45);
+          c.fill();
+          // Subtle sky reflection glint on upper pane
+          c.fillStyle = 'rgba(148, 163, 184, 0.34)';
+          drawRoundRect(c, wx - ww * 0.34, wy - wh * 0.34, ww * 0.68, wh * 0.32, 2);
+          c.fill();
+
+          // Emissive warm cabin glow (with natural per-seat dim/bright variation)
+          const lit = rand() > 0.14;
+          if (lit) {
+            const alpha = 0.55 + rand() * 0.45;
+            e.fillStyle = `rgba(255, 226, 150, ${alpha.toFixed(2)})`;
+            drawRoundRect(e, wx - ww * 0.38, wy - wh * 0.36, ww * 0.76, wh * 0.72, ww * 0.32);
+            e.fill();
+          }
+        }
+      };
+
+      if (spec.isDoubleDeck) {
+        // Airbus A380 twin full-length cabin decks
+        drawWindowRow(338, 756, 118, 8.5, 11, 14, [
+          [562, 594],
+        ]);
+        drawWindowRow(328, 708, 74, 8, 10.5, 14, [
+          [474, 506],
+        ]);
+      } else if (spec.hasHump) {
+        // Boeing 747-8i main deck + iconic upper-deck hump windows
+        drawWindowRow(336, 756, 114, 8.5, 11.5, 14, [
+          [416, 446],
+          [590, 622],
+        ]);
+        drawWindowRow(614, 792, 62, 8, 10, 14, []);
+      } else if (spec.size === 'XS') {
+        // Business jet large panoramic oval windows
+        drawWindowRow(420, 675, 108, 18, 16, 42, []);
+      } else if (spec.isWidebody) {
+        drawWindowRow(336, 756, 108, 9.5, 12.5, 16, [
+          [416, 446],
+          [590, 622],
+        ]);
+      } else {
+        // Narrowbody / Regional single deck
+        drawWindowRow(338, 756, 108, 9.5, 13, 18, [[518, 548]]);
+      }
+    }
+
+    // 7. Multi-pane cockpit windshield wrapped around the upper nose contour
+    const isA350 = spec.id === 'a359';
+    if (isA350) {
+      // Iconic Airbus A350 black "raccoon mask" wrap-around visor
+      c.fillStyle = '#0f172a';
+      c.beginPath();
+      c.moveTo(896, 22);
+      c.quadraticCurveTo(916, 48, 898, 84);
+      c.lineTo(848, 84);
+      c.quadraticCurveTo(862, 50, 866, 22);
+      c.closePath();
+      c.fill();
+    }
+
+    const panes: Array<Array<[number, number]>> = [
+      // Front main windshield pane (closest to nose top)
+      [
+        [878, 24],
+        [902, 32],
+        [898, 56],
+        [870, 54],
+      ],
+      // First Officer / Captain side-forward pane
+      [
+        [868, 58],
+        [896, 60],
+        [888, 80],
+        [860, 79],
+      ],
+      // Rear cockpit sliding window
+      [
+        [854, 60],
+        [864, 60],
+        [857, 80],
+        [844, 78],
+      ],
+    ];
+    for (const poly of panes) {
+      c.fillStyle = '#0b1220';
+      c.strokeStyle = isA350 ? '#1e293b' : '#94a3b8';
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.moveTo(poly[0][0], poly[0][1]);
+      for (let i = 1; i < poly.length; i++) c.lineTo(poly[i][0], poly[i][1]);
+      c.closePath();
+      c.fill();
+      c.stroke();
+
+      // Subtle glossy sky tint across glass
+      c.fillStyle = 'rgba(186, 230, 253, 0.22)';
+      c.beginPath();
+      c.moveTo(poly[0][0] + 2, poly[0][1] + 2);
+      c.lineTo(poly[1][0] - 2, poly[1][1] + 2);
+      c.lineTo((poly[1][0] + poly[2][0]) * 0.5, (poly[1][1] + poly[2][1]) * 0.5);
+      c.lineTo((poly[0][0] + poly[3][0]) * 0.5, (poly[0][1] + poly[3][1]) * 0.5);
+      c.closePath();
+      c.fill();
+
+      // Soft cockpit instrument glow at night
+      e.fillStyle = 'rgba(125, 211, 252, 0.42)';
+      e.beginPath();
+      e.moveTo(poly[0][0] + 2, poly[0][1] + 2);
+      for (let i = 1; i < poly.length; i++) e.lineTo(poly[i][0], poly[i][1]);
+      e.closePath();
+      e.fill();
+    }
+  };
+
+  // Draw Starboard side (+Z, v ∈ [0, 0.5]) — upright, left-to-right!
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, W, halfH);
+  ctx.clip();
+  emCtx.save();
+  emCtx.beginPath();
+  emCtx.rect(0, 0, W, halfH);
+  emCtx.clip();
+  drawSide(ctx, emCtx, false);
+  emCtx.restore();
+  ctx.restore();
+
+  // Draw Port side (-Z, v ∈ [0.5, 1.0]) — flipped vertically so y=0 (top spine) maps to v=1.0,
+  // preserving exact nose/tail station alignment (u=0 tail -> u=1 nose)!
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, halfH, W, halfH);
+  ctx.clip();
+  ctx.translate(0, H);
+  ctx.scale(1, -1);
+  emCtx.save();
+  emCtx.beginPath();
+  emCtx.rect(0, halfH, W, halfH);
+  emCtx.clip();
+  emCtx.translate(0, H);
+  emCtx.scale(1, -1);
+  drawSide(ctx, emCtx, true);
+  emCtx.restore();
+  ctx.restore();
+
+  const map = new THREE.CanvasTexture(colCanvas);
+  map.flipY = false;
+  map.wrapS = THREE.ClampToEdgeWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+
+  const emissiveMap = new THREE.CanvasTexture(emCanvas);
+  emissiveMap.flipY = false;
+  emissiveMap.wrapS = THREE.ClampToEdgeWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.anisotropy = 8;
+  emissiveMap.needsUpdate = true;
+
+  const set = { map, emissiveMap };
+  fuselageCache.set(key, set);
+  return set;
 }
