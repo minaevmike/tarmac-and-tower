@@ -432,13 +432,13 @@ export class ThreeSceneRenderer {
     }
     this.hemiLight.groundColor.copy(this.dayGroundColor);
 
-    this.buildBiomeEnvironment(cfg.biome);
+    this.buildBiomeEnvironment(cfg.biome, cfg);
     this.buildLandside(cfg);
     this.buildAirportPavement(cfg);
     this.buildStands(cfg, engine.stands);
     this.buildTerminal(cfg);
     this.buildFacilityStructures(cfg);
-    this.buildControlTower();
+    this.buildControlTower(cfg);
     this.buildHangarDepot();
     this.buildFuelFarm(cfg);
     this.buildWindsock(cfg);
@@ -447,7 +447,7 @@ export class ThreeSceneRenderer {
     this.buildAirportLights(cfg);
   }
 
-  private buildBiomeEnvironment(biome: BiomeType): void {
+  private buildBiomeEnvironment(biome: BiomeType, cfg: AirportConfig): void {
     // Ground plane
     let groundMat: THREE.MeshStandardMaterial;
     if (biome === 'swiss_snow') {
@@ -555,6 +555,29 @@ export class ThreeSceneRenderer {
         }
         this.airportGroup.add(mg);
       }
+
+      // Innsbruck iconic Bergisel Ski Jump tower & curved ramp on the ridge
+      if (cfg.id === 'INN') {
+        const bj = new THREE.Group();
+        bj.position.set(5.0, 0, -10.5);
+        const concrete = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.55 });
+        const glass = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#fbbf24', emissiveIntensity: 0, roughness: 0.16, metalness: 0.7 });
+        this.skylineWindowMats.push(glass);
+        const stem = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 1.1), concrete);
+        stem.position.set(0, 3.1, 0);
+        stem.rotation.z = -0.18;
+        stem.castShadow = true;
+        bj.add(stem);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.0, 1.6), glass);
+        head.position.set(0.65, 6.3, 0);
+        head.castShadow = true;
+        bj.add(head);
+        const ramp = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.35, 1.1), concrete);
+        ramp.position.set(-2.6, 2.5, 0);
+        ramp.rotation.z = 0.62;
+        bj.add(ramp);
+        this.airportGroup.add(bj);
+      }
     }
 
     // Dutch Polder Tulip Fields & Canal Strips
@@ -599,15 +622,73 @@ export class ThreeSceneRenderer {
         tower.castShadow = true;
         this.airportGroup.add(tower);
         if (i === 9) {
-          // Iconic spire landmark
-          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.32, 6.5, 6), winMat);
-          spire.position.set(bx, bh + 3.2, bz);
+          // One World Trade Center chamfered silver-blue glass tower + spire
+          const owtc = new THREE.Mesh(
+            new THREE.CylinderGeometry(1.1, 1.65, 22, 8),
+            new THREE.MeshStandardMaterial({
+              color: '#93c5fd',
+              emissive: '#38bdf8',
+              emissiveIntensity: 0,
+              roughness: 0.14,
+              metalness: 0.82,
+            })
+          );
+          this.skylineWindowMats.push(owtc.material as THREE.MeshStandardMaterial);
+          owtc.position.set(bx, 11, bz);
+          this.airportGroup.add(owtc);
+          const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.24, 7.5, 6), new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.7 }));
+          spire.position.set(bx, 25.5, bz);
           this.airportGroup.add(spire);
         }
       }
+
+      // Iconic gull-wing TWA Flight Center landmark behind JFK terminals (clear of road & Express Rail!)
+      const twa = new THREE.Group();
+      twa.position.set(19.0, 0, -3.2);
+      const twaWhite = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.42 });
+      const twaGlass = new THREE.MeshStandardMaterial({ color: '#0f172a', emissive: '#fde047', emissiveIntensity: 0, roughness: 0.12, metalness: 0.7 });
+      this.glassMats.push(twaGlass);
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.2, 1.4, 16), twaGlass);
+      core.scale.set(1.4, 1, 0.75);
+      core.position.y = 0.7;
+      twa.add(core);
+      for (const side of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.SphereGeometry(2.6, 16, 10, 0, Math.PI, 0, Math.PI * 0.45), twaWhite);
+        wing.scale.set(1.25, 0.65, 0.72);
+        wing.position.set(side * 1.4, 1.05, 0);
+        wing.rotation.z = side * 0.24;
+        wing.castShadow = true;
+        twa.add(wing);
+      }
+      this.airportGroup.add(twa);
+
+      // Miniature Statue of Liberty silhouette on an island in Jamaica Bay
+      const sol = new THREE.Group();
+      sol.position.set(12.0, 0, 30.5);
+      const island = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.0, 0.35, 10), new THREE.MeshStandardMaterial({ color: '#6b7280', roughness: 0.9 }));
+      island.position.y = 0.12;
+      sol.add(island);
+      const ped = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.6, 0.95), new THREE.MeshStandardMaterial({ color: '#d6d3d1', roughness: 0.75 }));
+      ped.position.y = 1.05;
+      sol.add(ped);
+      const copper = new THREE.MeshStandardMaterial({ color: '#4db69c', roughness: 0.55 });
+      const robe = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.85, 8), copper);
+      robe.position.y = 2.75;
+      sol.add(robe);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), copper);
+      head.position.y = 3.78;
+      sol.add(head);
+      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 0.9, 6), copper);
+      arm.position.set(0.32, 3.88, 0);
+      arm.rotation.z = -0.25;
+      sol.add(arm);
+      const flame = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), new THREE.MeshBasicMaterial({ color: '#fde047' }));
+      flame.position.set(0.44, 4.34, 0);
+      sol.add(flame);
+      this.airportGroup.add(sol);
     }
 
-    // Dubai Golden Dunes & Futuristic Burj Skyline
+    // Dubai Golden Dunes, 6-Tier Burj Khalifa & Burj Al Arab Sail Landmark
     if (biome === 'desert_skyline') {
       const duneMat = new THREE.MeshStandardMaterial({ color: '#d9b173', roughness: 0.96, flatShading: true });
       for (let i = 0; i < 10; i++) {
@@ -625,22 +706,63 @@ export class ThreeSceneRenderer {
       });
       this.skylineWindowMats.push(glassMat);
       for (let i = 0; i < 12; i++) {
+        if (i === 6) continue;
         const bx = -2 + i * 4.2;
         const bz = -20 - (i % 2) * 3;
-        const bh = i === 6 ? 28 : 7 + ((i * 5) % 11);
-        const bldg = new THREE.Mesh(
-          i === 6
-            ? new THREE.ConeGeometry(1.8, bh, 6)
-            : new THREE.BoxGeometry(2.1, bh, 2.0),
-          glassMat
-        );
+        const bh = 7 + ((i * 5) % 11);
+        const bldg = new THREE.Mesh(new THREE.BoxGeometry(2.1, bh, 2.0), glassMat);
         bldg.position.set(bx, bh * 0.5, bz);
         this.airportGroup.add(bldg);
       }
-      // Tall spire tip
-      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.18, 6, 6), glassMat);
-      tip.position.set(23.2, 30.5, -20);
-      this.airportGroup.add(tip);
+
+      // 6-tier tapering silver-glass Burj Khalifa with illuminated needle spire
+      const burj = new THREE.Group();
+      burj.position.set(23.2, 0, -21.0);
+      const tiers = [
+        { r: 2.3, h: 6.5, y: 3.25 },
+        { r: 1.85, h: 5.5, y: 9.0 },
+        { r: 1.4, h: 5.0, y: 14.0 },
+        { r: 1.0, h: 4.5, y: 18.6 },
+        { r: 0.65, h: 4.0, y: 22.8 },
+        { r: 0.36, h: 3.6, y: 26.5 },
+      ];
+      for (const tier of tiers) {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(tier.r * 0.86, tier.r, tier.h, 6), glassMat);
+        m.position.y = tier.y;
+        burj.add(m);
+      }
+      const spire = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.22, 6.2, 6),
+        new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.85, roughness: 0.2 })
+      );
+      spire.position.y = 31.3;
+      burj.add(spire);
+      const bTip = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
+      bTip.position.y = 34.4;
+      burj.add(bTip);
+      this.airportGroup.add(burj);
+
+      // Iconic Burj Al Arab curved white sail hotel on an offshore island in the Arabian Gulf
+      const baa = new THREE.Group();
+      baa.position.set(34.0, 0, 30.8);
+      const island = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.6, 0.28, 14), new THREE.MeshStandardMaterial({ color: '#e8d0a4', roughness: 0.9 }));
+      island.position.y = 0.1;
+      baa.add(island);
+      const sail = new THREE.Mesh(
+        new THREE.SphereGeometry(2.6, 14, 12, 0, Math.PI, 0, Math.PI * 0.5),
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35 })
+      );
+      sail.scale.set(0.38, 1.9, 0.9);
+      sail.position.set(0, 0.35, 0);
+      sail.rotation.y = Math.PI * 0.35;
+      baa.add(sail);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 5.8, 8), new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.7 }));
+      mast.position.set(-0.35, 3.0, 0);
+      baa.add(mast);
+      const helipad = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.12, 12), new THREE.MeshStandardMaterial({ color: '#38bdf8' }));
+      helipad.position.set(0.55, 4.3, 0.45);
+      baa.add(helipad);
+      this.airportGroup.add(baa);
     }
   }
 
@@ -1091,21 +1213,63 @@ export class ThreeSceneRenderer {
 
     // Removable roof/fascia shell hidden when Inside View cutaway is active
     const shell = new THREE.Group();
-    const upper = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.76, 1.95), timberMat);
-    upper.position.set(21.4, 1.66, 5.5);
-    upper.castShadow = true;
-    shell.add(upper);
+    if (cfg.id === 'SMV') {
+      // St. Moritz (Engadin) steep pitched snow-covered chalet gable roof!
+      const timberUpper = new THREE.Mesh(
+        new THREE.BoxGeometry(22.4, 0.58, 2.1),
+        new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.72 })
+      );
+      timberUpper.position.set(21.4, 1.56, 5.55);
+      timberUpper.castShadow = true;
+      shell.add(timberUpper);
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(24.8, 0.22, 2.95), roofMat);
-    roof.position.set(21.4, 2.15, 5.6);
-    roof.castShadow = true;
-    roof.receiveShadow = true;
-    shell.add(roof);
+      const gableShape = new THREE.Shape();
+      gableShape.moveTo(-2.1, 0);
+      gableShape.lineTo(2.1, 0);
+      gableShape.lineTo(0, 1.75);
+      gableShape.closePath();
+      const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 25.0, bevelEnabled: false });
+      gableGeo.rotateY(Math.PI / 2);
+      gableGeo.translate(8.9, 1.82, 5.6);
+      const snowRoof = new THREE.Mesh(
+        gableGeo,
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.62 })
+      );
+      snowRoof.castShadow = true;
+      snowRoof.receiveShadow = true;
+      shell.add(snowRoof);
 
-    for (const sx of [14.2, 21.4, 28.6]) {
-      const sky = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 1.15), roofGlassMat);
-      sky.position.set(sx, 2.34, 5.55);
-      shell.add(sky);
+      const eaveTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(25.1, 0.14, 4.3),
+        new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.65 })
+      );
+      eaveTrim.position.set(21.4, 1.84, 5.6);
+      shell.add(eaveTrim);
+    } else {
+      // Innsbruck: warm Alpine timber fascia + sleek metallic overhang + Austrian red trim
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(21.4, 0.76, 1.95), timberMat);
+      upper.position.set(21.4, 1.66, 5.5);
+      upper.castShadow = true;
+      shell.add(upper);
+
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(24.8, 0.22, 2.95), roofMat);
+      roof.position.set(21.4, 2.15, 5.6);
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      shell.add(roof);
+
+      const redTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(24.86, 0.08, 0.1),
+        new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.4 })
+      );
+      redTrim.position.set(21.4, 2.08, 7.06);
+      shell.add(redTrim);
+
+      for (const sx of [14.2, 21.4, 28.6]) {
+        const sky = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 1.15), roofGlassMat);
+        sky.position.set(sx, 2.34, 5.55);
+        shell.add(sky);
+      }
     }
 
     const signBoard = new THREE.Mesh(
@@ -1115,7 +1279,7 @@ export class ThreeSceneRenderer {
         roughness: 0.35,
       })
     );
-    signBoard.position.set(21.4, 2.52, 7.0);
+    signBoard.position.set(21.4, cfg.id === 'SMV' ? 2.65 : 2.52, cfg.id === 'SMV' ? 7.25 : 7.0);
     signBoard.castShadow = true;
     shell.add(signBoard);
 
@@ -1212,28 +1376,60 @@ export class ThreeSceneRenderer {
         }
       }
 
-      // Removable shell (roof, accent fascia, skylights & glowing terminal sign board)
+      // Removable shell styled authentically per real-world airport!
       const shellGroup = new THREE.Group();
       const upper = new THREE.Mesh(
         new THREE.BoxGeometry(w - 0.9, 0.72, 1.9),
-        new THREE.MeshStandardMaterial({ color: term.accentColor, roughness: 0.56 })
+        new THREE.MeshStandardMaterial({
+          color: cfg.id === 'AMS' ? '#facc15' : term.accentColor,
+          roughness: 0.5,
+        })
       );
       upper.position.set(cx, 1.64, 5.5);
       upper.castShadow = true;
       shellGroup.add(upper);
 
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.22, 2.9), roofMat);
-      roof.position.set(cx, 2.13, 5.6);
-      roof.castShadow = true;
-      roof.receiveShadow = true;
-      shellGroup.add(roof);
+      if (cfg.id === 'DXB' || cfg.id === 'AMS' || cfg.id === 'ZRH') {
+        // Signature sweeping metallic airfoil / barrel-vault roof!
+        const vault = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.55, 1.55, w + 0.4, 20, 1, false, 0, Math.PI),
+          new THREE.MeshStandardMaterial({
+            color: cfg.id === 'DXB' ? '#e2e8f0' : '#cbd5e1',
+            roughness: cfg.id === 'DXB' ? 0.24 : 0.38,
+            metalness: cfg.id === 'DXB' ? 0.65 : 0.45,
+          })
+        );
+        vault.rotation.z = Math.PI / 2;
+        vault.scale.set(cfg.id === 'DXB' ? 0.56 : 0.42, 1, 1);
+        vault.position.set(cx, 1.98, 5.6);
+        vault.castShadow = true;
+        vault.receiveShadow = true;
+        shellGroup.add(vault);
 
-      const skyCount = w >= 11 ? 2 : 1;
-      for (let si = 0; si < skyCount; si++) {
-        const sx = skyCount === 1 ? cx : cx + (si === 0 ? -w * 0.24 : w * 0.24);
-        const sky = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.2, w * 0.34), 0.18, 1.1), roofGlassMat);
-        sky.position.set(sx, 2.32, 5.55);
-        shellGroup.add(sky);
+        // Signature edge trim strip (Dubai glowing cyan LED, Schiphol black/yellow, Zurich Swiss red)
+        const trimColor = cfg.id === 'DXB' ? '#06b6d4' : cfg.id === 'AMS' ? '#0f172a' : '#dc2626';
+        const trimMat =
+          cfg.id === 'DXB'
+            ? new THREE.MeshStandardMaterial({ color: trimColor, emissive: '#22d3ee', emissiveIntensity: 0.6 })
+            : new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.4 });
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.42, 0.1, 0.12), trimMat);
+        trim.position.set(cx, 1.98, 7.12);
+        shellGroup.add(trim);
+      } else {
+        // JFK modern bold blue/steel concourse roof
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.22, 2.9), roofMat);
+        roof.position.set(cx, 2.13, 5.6);
+        roof.castShadow = true;
+        roof.receiveShadow = true;
+        shellGroup.add(roof);
+
+        const skyCount = w >= 11 ? 2 : 1;
+        for (let si = 0; si < skyCount; si++) {
+          const sx = skyCount === 1 ? cx : cx + (si === 0 ? -w * 0.24 : w * 0.24);
+          const sky = new THREE.Mesh(new THREE.BoxGeometry(Math.min(3.2, w * 0.34), 0.18, 1.1), roofGlassMat);
+          sky.position.set(sx, 2.32, 5.55);
+          shellGroup.add(sky);
+        }
       }
 
       const signW = Math.min(4.4, w * 0.62);
@@ -1244,7 +1440,7 @@ export class ThreeSceneRenderer {
           roughness: 0.35,
         })
       );
-      signBoard.position.set(cx, 2.5, 7.0);
+      signBoard.position.set(cx, cfg.id === 'DXB' ? 2.66 : 2.5, 7.04);
       signBoard.castShadow = true;
       shellGroup.add(signBoard);
       builtGroup.add(shellGroup);
@@ -2066,13 +2262,14 @@ export class ThreeSceneRenderer {
     }
   }
 
-  private buildControlTower(): void {
+  private buildControlTower(cfg: AirportConfig): void {
     const g = new THREE.Group();
     g.position.set(6.8, 0, 4.4);
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.55 });
     const concrete = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.7 });
     const slate = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.55 });
     const cabGlass = new THREE.MeshStandardMaterial({
-      color: '#38bdf8',
+      color: cfg.id === 'DXB' ? '#06b6d4' : '#38bdf8',
       emissive: '#fde047',
       emissiveIntensity: 0,
       roughness: 0.12,
@@ -2080,36 +2277,186 @@ export class ThreeSceneRenderer {
     });
     this.glassMats.push(cabGlass);
 
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.55, 1.45), slate);
-    podium.position.y = 0.275;
-    podium.castShadow = true;
-    g.add(podium);
+    let beaconY = 5.25;
+    let radarY = 4.98;
 
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.58, 2.6, 8), concrete);
-    shaft.position.y = 1.8;
-    shaft.castShadow = true;
-    g.add(shaft);
-
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 0.55, 0.32, 8), slate);
-    collar.position.y = 3.2;
-    g.add(collar);
-
-    const cab = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.92, 0.85, 8), cabGlass);
-    cab.position.y = 3.76;
-    cab.castShadow = true;
-    g.add(cab);
-
-    const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.12, 0.18, 8), concrete);
-    roof.position.y = 4.26;
-    g.add(roof);
-
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.7, 6), slate);
-    mast.position.y = 4.65;
-    g.add(mast);
+    if (cfg.id === 'SMV') {
+      // St. Moritz Engadin alpine timber & stone chalet tower with snowy pitched roof!
+      const stone = new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 });
+      const timber = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.78 });
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.65, 1.5), stone);
+      podium.position.y = 0.325;
+      podium.castShadow = true;
+      g.add(podium);
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.35, 0.95), timber);
+      shaft.position.y = 1.8;
+      shaft.castShadow = true;
+      g.add(shaft);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.82, 1.65), cabGlass);
+      cab.position.y = 3.38;
+      cab.castShadow = true;
+      g.add(cab);
+      const snowCap = new THREE.Mesh(new THREE.ConeGeometry(1.65, 1.15, 4), whiteMat);
+      snowCap.position.y = 4.35;
+      snowCap.rotation.y = Math.PI / 4;
+      snowCap.castShadow = true;
+      g.add(snowCap);
+      radarY = 5.05;
+      beaconY = 5.32;
+    } else if (cfg.id === 'ZRH') {
+      // Zurich: tall slender white Swiss hexagonal tower with cantilevered dark cab & red/white radome
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.6, 1.6), slate);
+      podium.position.y = 0.3;
+      g.add(podium);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.56, 3.6, 6), whiteMat);
+      shaft.position.y = 2.4;
+      shaft.castShadow = true;
+      g.add(shaft);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 0.52, 0.36, 6), slate);
+      collar.position.y = 4.35;
+      g.add(collar);
+      const cab = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.05, 0.92, 6), cabGlass);
+      cab.position.y = 4.98;
+      cab.castShadow = true;
+      g.add(cab);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.22, 0.2, 6), new THREE.MeshStandardMaterial({ color: '#cc1417' }));
+      roof.position.y = 5.54;
+      g.add(roof);
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), whiteMat);
+      dome.position.y = 5.9;
+      g.add(dome);
+      radarY = 6.32;
+      beaconY = 6.6;
+    } else if (cfg.id === 'AMS') {
+      // Amsterdam Schiphol: iconic tall dark charcoal steel tower with signature yellow/orange trim!
+      const darkSteel = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.42, metalness: 0.55 });
+      const yellowTrim = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.35 });
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.65, 1.7), darkSteel);
+      podium.position.y = 0.325;
+      g.add(podium);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.62, 4.1, 8), darkSteel);
+      shaft.position.y = 2.65;
+      shaft.castShadow = true;
+      g.add(shaft);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 0.5, 0.38, 8), yellowTrim);
+      collar.position.y = 4.82;
+      g.add(collar);
+      const cab = new THREE.Mesh(new THREE.CylinderGeometry(1.32, 1.15, 0.9, 8), cabGlass);
+      cab.position.y = 5.46;
+      cab.castShadow = true;
+      g.add(cab);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.32, 0.22, 8), darkSteel);
+      roof.position.y = 6.02;
+      g.add(roof);
+      const orangeBand = new THREE.Mesh(new THREE.CylinderGeometry(1.44, 1.44, 0.08, 8), new THREE.MeshStandardMaterial({ color: '#f97316' }));
+      orangeBand.position.y = 6.14;
+      g.add(orangeBand);
+      radarY = 6.55;
+      beaconY = 6.82;
+    } else if (cfg.id === 'JFK') {
+      // New York JFK: iconic tall white fluted octagonal tower with twin stacked decks & FAA spire
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.7, 1.8), concrete);
+      podium.position.y = 0.35;
+      g.add(podium);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.68, 4.3, 8), whiteMat);
+      shaft.position.y = 2.8;
+      shaft.castShadow = true;
+      g.add(shaft);
+      const subDeck = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 0.65, 0.42, 8), slate);
+      subDeck.position.y = 5.05;
+      g.add(subDeck);
+      const cab1 = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.18, 0.56, 8), cabGlass);
+      cab1.position.y = 5.54;
+      cab1.castShadow = true;
+      g.add(cab1);
+      const midRing = new THREE.Mesh(new THREE.CylinderGeometry(1.36, 1.28, 0.16, 8), whiteMat);
+      midRing.position.y = 5.9;
+      g.add(midRing);
+      const cab2 = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.0, 0.62, 8), cabGlass);
+      cab2.position.y = 6.28;
+      cab2.castShadow = true;
+      g.add(cab2);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.22, 1.12, 0.18, 8), whiteMat);
+      roof.position.y = 6.68;
+      g.add(roof);
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 1.2, 6), slate);
+      spire.position.y = 7.3;
+      g.add(spire);
+      radarY = 7.0;
+      beaconY = 7.95;
+    } else if (cfg.id === 'DXB') {
+      // Dubai International: futuristic tall white sail-wing tower with flaring fins & cyan LED accents!
+      const cyanGlow = new THREE.MeshStandardMaterial({ color: '#06b6d4', emissive: '#22d3ee', emissiveIntensity: 0.75 });
+      const podium = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, 0.75, 12), concrete);
+      podium.position.y = 0.375;
+      g.add(podium);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.72, 4.9, 12), whiteMat);
+      shaft.position.y = 3.1;
+      shaft.castShadow = true;
+      g.add(shaft);
+      for (const side of [-1, 1]) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16, 5.2, 0.92), whiteMat);
+        fin.position.set(side * 0.64, 3.3, 0);
+        fin.rotation.z = side * -0.14;
+        fin.castShadow = true;
+        g.add(fin);
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.06, 4.8, 0.08), cyanGlow);
+        led.position.set(side * 0.74, 3.3, 0.44);
+        led.rotation.z = side * -0.14;
+        g.add(led);
+      }
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.32, 0.56, 0.44, 12), slate);
+      collar.position.y = 5.6;
+      g.add(collar);
+      const cab = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.24, 0.92, 12), cabGlass);
+      cab.position.y = 6.26;
+      cab.castShadow = true;
+      g.add(cab);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.4, 0.22, 12), whiteMat);
+      roof.position.y = 6.82;
+      g.add(roof);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.52, 0.05, 8, 20), cyanGlow);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 6.82;
+      g.add(ring);
+      radarY = 7.22;
+      beaconY = 7.55;
+    } else {
+      // Innsbruck: modern Tyrolean concrete shaft with warm timber collar & Austrian red accent
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.55, 1.45), slate);
+      podium.position.y = 0.275;
+      podium.castShadow = true;
+      g.add(podium);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.58, 2.6, 8), concrete);
+      shaft.position.y = 1.8;
+      shaft.castShadow = true;
+      g.add(shaft);
+      const collar = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.0, 0.55, 0.32, 8),
+        new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.6 })
+      );
+      collar.position.y = 3.2;
+      g.add(collar);
+      const redBand = new THREE.Mesh(new THREE.CylinderGeometry(1.03, 1.03, 0.08, 8), new THREE.MeshStandardMaterial({ color: '#dc2626' }));
+      redBand.position.y = 3.34;
+      g.add(redBand);
+      const cab = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 0.92, 0.85, 8), cabGlass);
+      cab.position.y = 3.76;
+      cab.castShadow = true;
+      g.add(cab);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.12, 0.18, 8), concrete);
+      roof.position.y = 4.26;
+      g.add(roof);
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.7, 6), slate);
+      mast.position.y = 4.65;
+      g.add(mast);
+      radarY = 4.98;
+      beaconY = 5.22;
+    }
 
     const radarGroup = new THREE.Group();
-    radarGroup.position.y = 4.98;
-    radarGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.12), new THREE.MeshStandardMaterial({ color: '#f8fafc' })));
+    radarGroup.position.y = radarY;
+    radarGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.14, 0.12), whiteMat));
     g.add(radarGroup);
     this.radarBar = radarGroup;
 
@@ -2117,7 +2464,7 @@ export class ThreeSceneRenderer {
       new THREE.SphereGeometry(0.09, 10, 10),
       new THREE.MeshBasicMaterial({ color: '#ef4444' })
     );
-    this.towerBeacon.position.y = 5.22;
+    this.towerBeacon.position.y = beaconY;
     g.add(this.towerBeacon);
 
     this.airportGroup.add(g);
