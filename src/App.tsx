@@ -1,0 +1,258 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ZoomIn, ZoomOut, Crosshair, RotateCcw, RotateCw } from 'lucide-react';
+import { TopBar } from './components/TopBar';
+import { FlightPanel } from './components/FlightPanel';
+import { ShopModal, type ShopTab } from './components/ShopModal';
+import { soundEngine } from './game/audio';
+import { GameEngine } from './game/engine';
+import { ThreeInputController } from './game/threeInput';
+import { ThreeSceneRenderer } from './game/threeRenderer';
+import type { ServiceType, SimSpeed, UISnapshot } from './game/types';
+
+export const App: React.FC = () => {
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const inputRef = useRef<ThreeInputController | null>(null);
+
+  const [snap, setSnap] = useState<UISnapshot | null>(null);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [shopTab, setShopTab] = useState<ShopTab>('stands');
+
+  useEffect(() => {
+    const glCanvas = glCanvasRef.current;
+    const overlayCanvas = overlayCanvasRef.current;
+    if (!glCanvas || !overlayCanvas) return;
+    const overlayCtx = overlayCanvas.getContext('2d');
+    if (!overlayCtx) return;
+
+    const engine = new GameEngine((nextSnap) => setSnap(nextSnap));
+    const renderer = new ThreeSceneRenderer(glCanvas, engine);
+    const input = new ThreeInputController(glCanvas, engine, renderer.camera);
+
+    engineRef.current = engine;
+    inputRef.current = input;
+    engine.emitSnapshot();
+
+    const resize = () => {
+      const rect = glCanvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.resize(rect.width, rect.height);
+      overlayCanvas.width = Math.max(1, Math.round(rect.width * dpr));
+      overlayCanvas.height = Math.max(1, Math.round(rect.height * dpr));
+      overlayCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(glCanvas);
+
+    let raf = 0;
+    let lastTime = performance.now();
+    let uiTimer = 0;
+
+    const loop = (now: number) => {
+      const realDt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      engine.tick(realDt);
+      input.update(realDt);
+      renderer.render(engine, overlayCtx, glCanvas.clientWidth, glCanvas.clientHeight);
+
+      uiTimer += realDt;
+      if (uiTimer >= 0.12) {
+        uiTimer = 0;
+        engine.emitSnapshot();
+      }
+
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+
+    const onUnlockAudio = () => soundEngine.unlock();
+    window.addEventListener('pointerdown', onUnlockAudio, { once: true });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        engine.setPaused(!engine.paused);
+      } else if (e.key === '1') {
+        engine.setSimSpeed(1);
+      } else if (e.key === '2') {
+        engine.setSimSpeed(2);
+      } else if (e.key === '3') {
+        engine.setSimSpeed(4);
+      } else if (e.key === 'q' || e.key === 'Q') {
+        input.orbitBy(-0.45);
+      } else if (e.key === 'e' || e.key === 'E') {
+        input.orbitBy(0.45);
+      } else if (e.key === 'Escape') {
+        setShopOpen(false);
+        engine.selectFlight(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onUnlockAudio);
+      engine.saveGame();
+      input.destroy();
+      renderer.dispose();
+    };
+  }, []);
+
+  const handleSelectFlight = (id: string | null) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.selectFlight(id);
+    if (id) {
+      const f = engine.flights.find((item) => item.id === id);
+      if (f && inputRef.current) {
+        inputRef.current.focusWorldPoint(Math.max(4, Math.min(34, f.x)), Math.max(8, Math.min(20, f.y)));
+      }
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      {snap && (
+        <TopBar
+          snap={snap}
+          onPauseToggle={() => engineRef.current?.setPaused(!snap.paused)}
+          onSpeed={(s: SimSpeed) => engineRef.current?.setSimSpeed(s)}
+          onMuteToggle={() => engineRef.current?.toggleMute()}
+          onOpenShop={(tab) => {
+            setShopTab(tab);
+            setShopOpen(true);
+            soundEngine.playClick();
+          }}
+          onResetCam={() => {
+            inputRef.current?.resetCamera();
+            soundEngine.playClick();
+          }}
+        />
+      )}
+
+      <div className="workspace">
+        <div className="canvas-wrap">
+          <canvas ref={glCanvasRef} className="game-canvas" />
+          <canvas ref={overlayCanvasRef} className="overlay-canvas" />
+
+          {snap && snap.toasts.length > 0 && (
+            <div className="toast-stack" aria-live="polite">
+              {snap.toasts.map((t) => (
+                <div key={t.id} className={`toast toast-${t.tone}`}>
+                  {t.text}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {snap && snap.flightsCompleted === 0 && snap.flights.length > 0 && !shopOpen && (() => {
+            const first = snap.flights[0];
+            let hint: React.ReactNode = null;
+            if (first.state === 'APPROACHING') {
+              hint = <>Tap <strong>{first.flightNumber}</strong> · Clear to Land · Assign <strong>A1</strong> · Drag/Rotate 3D</>;
+            } else if (first.state === 'WAIT_STAND') {
+              hint = <>Assign <strong>{first.flightNumber}</strong> to Stand <strong>A1</strong> or <strong>A2</strong></>;
+            } else if (first.state === 'SERVICING' && first.services.some((s) => s.status === 'ready')) {
+              hint = <>Tap <strong>Dispatch Ready</strong> on <strong>{first.flightNumber}</strong></>;
+            } else if (first.state === 'HOLD_SHORT') {
+              hint = <>Tap <strong>Clear for Takeoff</strong> for your first payout!</>;
+            }
+            return hint ? <div className="hint-pill">{hint}</div> : null;
+          })()}
+
+          <div className="cam-controls" role="group" aria-label="3D Camera controls">
+            <button
+              className="cam-btn"
+              onClick={() => inputRef.current?.orbitBy(-0.55)}
+              aria-label="Rotate left"
+              title="Rotate 3D Left (Q)"
+            >
+              <RotateCcw size={14} />
+            </button>
+            <button
+              className="cam-btn"
+              onClick={() => inputRef.current?.orbitBy(0.55)}
+              aria-label="Rotate right"
+              title="Rotate 3D Right (E)"
+            >
+              <RotateCw size={14} />
+            </button>
+            <button
+              className="cam-btn"
+              onClick={() => {
+                const f = engineRef.current?.flights.find(
+                  (item) => item.id === engineRef.current?.selectedFlightId
+                );
+                inputRef.current?.zoomBy(0.8, f?.x, f?.y);
+              }}
+              aria-label="Zoom in"
+              title="Zoom in"
+            >
+              <ZoomIn size={15} />
+            </button>
+            <button
+              className="cam-btn"
+              onClick={() => inputRef.current?.zoomBy(1.22)}
+              aria-label="Zoom out"
+              title="Zoom out"
+            >
+              <ZoomOut size={15} />
+            </button>
+            <button
+              className="cam-btn"
+              onClick={() => {
+                inputRef.current?.resetCamera();
+                soundEngine.playClick();
+              }}
+              aria-label="Center airport"
+              title="Center 3D View"
+            >
+              <Crosshair size={15} />
+            </button>
+          </div>
+        </div>
+
+        {snap && (
+          <FlightPanel
+            snap={snap}
+            onSelectFlight={handleSelectFlight}
+            onClearLanding={(id) => engineRef.current?.clearLanding(id)}
+            onAssignStand={(fid, sid) => engineRef.current?.assignStand(fid, sid)}
+            onDispatchService={(fid, svc: ServiceType) => engineRef.current?.dispatchService(fid, svc)}
+            onDispatchAll={(fid) => engineRef.current?.dispatchAllReady(fid)}
+            onClearTakeoff={(id) => engineRef.current?.clearTakeoff(id)}
+          />
+        )}
+      </div>
+
+      {snap && (
+        <ShopModal
+          open={shopOpen}
+          tab={shopTab}
+          snap={snap}
+          onChangeTab={setShopTab}
+          onClose={() => setShopOpen(false)}
+          onUnlockStand={(id) => engineRef.current?.unlockStand(id)}
+          onBuySupervisor={(id) => engineRef.current?.buySupervisor(id)}
+          onToggleSupervisor={(id) => engineRef.current?.toggleSupervisor(id)}
+          onBuyVehicle={(type) => engineRef.current?.buyVehicle(type)}
+          onUpgradeCrewSpeed={() => engineRef.current?.upgradeCrewSpeed()}
+          onUnlockAirline={(iata) => engineRef.current?.unlockAirline(iata)}
+          onUnlockTowerAssistant={() => engineRef.current?.unlockTowerAssistant()}
+          onToggleTowerAssistant={() => engineRef.current?.toggleTowerAssistant()}
+          onSetTimeMode={(m) => engineRef.current?.setTimeMode(m)}
+          onResetSave={() => engineRef.current?.resetSave()}
+        />
+      )}
+    </div>
+  );
+};
+
+export default App;
