@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut, Crosshair, RotateCcw, RotateCw, Eye } from 'lucide-react';
+import { ZoomIn, ZoomOut, Crosshair, RotateCcw, RotateCw, Eye, EyeOff, Layers, HelpCircle, X } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { FlightPanel } from './components/FlightPanel';
 import { ShopModal, type ShopTab } from './components/ShopModal';
@@ -20,6 +20,7 @@ export const App: React.FC = () => {
   const [shopOpen, setShopOpen] = useState(false);
   const [shopTab, setShopTab] = useState<ShopTab>('stands');
   const [interiorView, setInteriorView] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
 
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
@@ -85,6 +86,7 @@ export const App: React.FC = () => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.code === 'Space') {
         e.preventDefault();
+        if (e.target instanceof HTMLButtonElement) e.target.blur();
         engine.setPaused(!engine.paused);
       } else if (e.key === '1') {
         engine.setSimSpeed(1);
@@ -96,6 +98,27 @@ export const App: React.FC = () => {
         input.orbitBy(-0.45);
       } else if (e.key === 'e' || e.key === 'E') {
         input.orbitBy(0.45);
+      } else if (e.key === 'r' || e.key === 'R') {
+        input.resetCamera();
+        soundEngine.playClick();
+      } else if (e.key === '=' || e.key === '+') {
+        input.zoomBy(0.84);
+      } else if (e.key === '-' || e.key === '_') {
+        input.zoomBy(1.18);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        const nextUrgent =
+          engine.flights.find((f) => f.state === 'HOLD_SHORT') ??
+          engine.flights.find((f) => f.state === 'WAIT_STAND') ??
+          engine.flights.find((f) => f.state === 'SERVICING' && f.services.some((s) => s.status === 'ready')) ??
+          engine.flights.find((f) => f.state === 'APPROACHING');
+        if (nextUrgent) {
+          engine.selectFlight(nextUrgent.id);
+          input.focusWorldPoint(
+            Math.max(4, Math.min(34, nextUrgent.x)),
+            Math.max(8, Math.min(20, nextUrgent.y))
+          );
+        }
       } else if (e.key === 't' || e.key === 'T') {
         setInteriorView((prev) => {
           const next = !prev;
@@ -106,6 +129,7 @@ export const App: React.FC = () => {
         });
       } else if (e.key === 'Escape') {
         setShopOpen(false);
+        setControlsOpen(false);
         engine.selectFlight(null);
         engine.selectStand(null);
       }
@@ -160,10 +184,6 @@ export const App: React.FC = () => {
             setShopOpen(true);
             soundEngine.playClick();
           }}
-          onResetCam={() => {
-            inputRef.current?.resetCamera();
-            soundEngine.playClick();
-          }}
         />
       )}
 
@@ -197,63 +217,119 @@ export const App: React.FC = () => {
             return hint ? <div className="hint-pill">{hint}</div> : null;
           })()}
 
+          {controlsOpen && (
+            <div className="controls-popover" role="dialog" aria-label="Controls guide">
+              <div className="cp-header">
+                <strong>Controls &amp; Shortcuts</strong>
+                <button
+                  className="close-mini"
+                  onClick={() => setControlsOpen(false)}
+                  aria-label="Close controls guide"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <div className="cp-list">
+                <div className="cp-row"><span className="cp-key">Drag / WASD</span><span>Pan camera</span></div>
+                <div className="cp-row"><span className="cp-key">Right-Drag / Q·E</span><span>Orbit 3D view</span></div>
+                <div className="cp-row"><span className="cp-key">Scroll / + -</span><span>Zoom to cursor</span></div>
+                <div className="cp-row"><span className="cp-key">2-Finger Drag</span><span>Pinch, twist &amp; tilt</span></div>
+                <div className="cp-row"><span className="cp-key">T</span><span>Inside terminal view</span></div>
+                <div className="cp-row"><span className="cp-key">Tab</span><span>Jump to urgent flight</span></div>
+                <div className="cp-row"><span className="cp-key">Space · 1·2·3</span><span>Pause · Speed 1x/2x/4x</span></div>
+                <div className="cp-row"><span className="cp-key">R / Esc</span><span>Reset view / Close</span></div>
+              </div>
+            </div>
+          )}
+
           <div className="cam-controls" role="group" aria-label="3D Camera controls">
             <button
-              className={`cam-btn ${interiorView ? 'active' : ''}`}
+              className={`cam-pill-btn ${interiorView ? 'active' : ''}`}
               onClick={toggleInteriorView}
               aria-label="Toggle inside terminal view"
-              title="See Inside Terminal (T)"
+              aria-pressed={interiorView}
+              title="Toggle Terminal Interior Cutaway (T)"
             >
-              <Eye size={15} />
+              {interiorView ? <EyeOff size={15} /> : <Eye size={15} />}
+              <span>{interiorView ? 'Outside' : 'Inside'}</span>
             </button>
-            <button
-              className="cam-btn"
-              onClick={() => inputRef.current?.orbitBy(-0.55)}
-              aria-label="Rotate left"
-              title="Rotate 3D Left (Q)"
-            >
-              <RotateCcw size={14} />
-            </button>
-            <button
-              className="cam-btn"
-              onClick={() => inputRef.current?.orbitBy(0.55)}
-              aria-label="Rotate right"
-              title="Rotate 3D Right (E)"
-            >
-              <RotateCw size={14} />
-            </button>
-            <button
-              className="cam-btn"
-              onClick={() => {
-                const f = engineRef.current?.flights.find(
-                  (item) => item.id === engineRef.current?.selectedFlightId
-                );
-                inputRef.current?.zoomBy(0.8, f?.x, f?.y);
-              }}
-              aria-label="Zoom in"
-              title="Zoom in"
-            >
-              <ZoomIn size={15} />
-            </button>
-            <button
-              className="cam-btn"
-              onClick={() => inputRef.current?.zoomBy(1.22)}
-              aria-label="Zoom out"
-              title="Zoom out"
-            >
-              <ZoomOut size={15} />
-            </button>
-            <button
-              className="cam-btn"
-              onClick={() => {
-                inputRef.current?.resetCamera();
-                soundEngine.playClick();
-              }}
-              aria-label="Center airport"
-              title="Center 3D View"
-            >
-              <Crosshair size={15} />
-            </button>
+            <div className="cam-grid">
+              <button
+                className="cam-btn"
+                onClick={() => inputRef.current?.orbitBy(-0.55)}
+                aria-label="Rotate left"
+                title="Rotate 3D Left (Q)"
+              >
+                <RotateCcw size={15} />
+              </button>
+              <button
+                className="cam-btn"
+                onClick={() => inputRef.current?.orbitBy(0.55)}
+                aria-label="Rotate right"
+                title="Rotate 3D Right (E)"
+              >
+                <RotateCw size={15} />
+              </button>
+              <button
+                className="cam-btn"
+                onClick={() => {
+                  inputRef.current?.toggleTilt();
+                  soundEngine.playClick();
+                }}
+                aria-label="Toggle top-down or 3D tilt"
+                title="Toggle Top-Down / 3D Tilt"
+              >
+                <Layers size={15} />
+              </button>
+              <button
+                className="cam-btn"
+                onClick={() => {
+                  if (interiorView) {
+                    inputRef.current?.zoomBy(0.82);
+                  } else {
+                    const f = engineRef.current?.flights.find(
+                      (item) => item.id === engineRef.current?.selectedFlightId
+                    );
+                    inputRef.current?.zoomBy(0.82, f?.x, f?.y);
+                  }
+                }}
+                aria-label="Zoom in"
+                title="Zoom in (+)"
+              >
+                <ZoomIn size={16} />
+              </button>
+              <button
+                className="cam-btn"
+                onClick={() => inputRef.current?.zoomBy(1.22)}
+                aria-label="Zoom out"
+                title="Zoom out (-)"
+              >
+                <ZoomOut size={16} />
+              </button>
+              <button
+                className="cam-btn"
+                onClick={() => {
+                  inputRef.current?.resetCamera();
+                  soundEngine.playClick();
+                }}
+                aria-label="Center airport"
+                title="Reset Camera (R)"
+              >
+                <Crosshair size={15} />
+              </button>
+              <button
+                className={`cam-btn ${controlsOpen ? 'active' : ''}`}
+                onClick={() => {
+                  setControlsOpen((v) => !v);
+                  soundEngine.playClick();
+                }}
+                aria-label="Controls help"
+                aria-pressed={controlsOpen}
+                title="Controls & Keyboard Shortcuts"
+              >
+                <HelpCircle size={15} />
+              </button>
+            </div>
           </div>
         </div>
 

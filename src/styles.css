@@ -354,16 +354,51 @@ button:disabled {
   right: 12px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  align-items: flex-end;
+  gap: 6px;
   z-index: 12;
 }
 
+.cam-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cam-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  backdrop-filter: blur(10px);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.cam-pill-btn:hover {
+  background: rgba(30, 41, 59, 0.94);
+}
+
+.cam-pill-btn.active {
+  background: rgba(14, 165, 233, 0.32);
+  border-color: #38bdf8;
+  color: #7dd3fc;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
 .cam-btn {
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.74);
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.3);
   backdrop-filter: blur(10px);
   display: grid;
   place-items: center;
@@ -376,7 +411,8 @@ button:disabled {
   background: rgba(30, 41, 59, 0.92);
 }
 
-.cam-btn:active {
+.cam-btn:active,
+.cam-pill-btn:active {
   transform: scale(0.95);
 }
 
@@ -385,6 +421,143 @@ button:disabled {
   border-color: #38bdf8;
   color: #7dd3fc;
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.controls-popover {
+  position: absolute;
+  bottom: 12px;
+  right: 62px;
+  width: 248px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 12px 28px rgba(2, 6, 23, 0.55);
+  z-index: 15;
+}
+
+.cp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: #f8fafc;
+}
+
+.cp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.cp-key {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  font-size: 10px;
+  font-weight: 700;
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+/* Urgent next-action banner, tab alert dots & 1-click strip actions */
+.urgent-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fef3c7;
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.urgent-banner:hover {
+  background: rgba(251, 191, 36, 0.2);
+}
+
+.urgent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+  flex-shrink: 0;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.75);
+}
+
+.urgent-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.urgent-cta {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fbbf24;
+  flex-shrink: 0;
+}
+
+.tab-alert-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+  margin-left: 3px;
+  display: inline-block;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.8);
+}
+
+.flight-strip {
+  cursor: pointer;
+}
+
+.strip-quick-btn {
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: none;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #082f49;
+  cursor: pointer;
+  transition: transform 0.1s ease, filter 0.15s ease;
+}
+
+.strip-quick-btn:hover {
+  filter: brightness(1.1);
+}
+
+.strip-quick-btn:active {
+  transform: scale(0.94);
+}
+
+.strip-quick-btn.sky {
+  background: #38bdf8;
+}
+
+.strip-quick-btn.emerald {
+  background: #34d399;
+  color: #052e16;
 }
 
 /* ===== Flight Panel (Desktop Right Dock) ===== */
@@ -1462,8 +1635,8 @@ button:disabled {
 
   .hint-pill {
     left: 10px;
-    right: 54px;
-    bottom: 10px;
+    right: 60px;
+    bottom: 58px;
     font-size: 11px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1471,13 +1644,38 @@ button:disabled {
 
   .cam-controls {
     bottom: 10px;
+    left: 8px;
     right: 8px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .cam-grid {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+
+  .cam-pill-btn {
+    height: 36px;
+    padding: 0 8px;
     gap: 4px;
+    font-size: 11px;
+    flex-shrink: 0;
   }
 
   .cam-btn {
-    width: 30px;
-    height: 30px;
+    width: 35px;
+    height: 36px;
+    flex-shrink: 0;
+  }
+
+  .controls-popover {
+    left: 8px;
+    right: 8px;
+    bottom: 54px;
+    width: auto;
   }
 
   .service-grid {

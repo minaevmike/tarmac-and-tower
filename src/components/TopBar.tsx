@@ -6,7 +6,6 @@ import {
   VolumeX,
   ShoppingBag,
   Users,
-  Crosshair,
   Sun,
   Sunset,
   Moon,
@@ -21,7 +20,6 @@ interface TopBarProps {
   onSpeed: (speed: SimSpeed) => void;
   onMuteToggle: () => void;
   onOpenShop: (tab: ShopTab) => void;
-  onResetCam: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -30,7 +28,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSpeed,
   onMuteToggle,
   onOpenShop,
-  onResetCam,
 }) => {
   const xpRange = Math.max(1, snap.xpForNextLevel - snap.xpForCurrentLevel);
   const xpPct = Math.min(100, Math.max(0, ((snap.xp - snap.xpForCurrentLevel) / xpRange) * 100));
@@ -123,10 +120,6 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           ))}
         </div>
-
-        <button className="icon-btn hide-sm" onClick={onResetCam} title="Center Airport Camera" aria-label="Center camera">
-          <Crosshair size={15} />
-        </button>
 
         <button className="icon-btn" onClick={onMuteToggle} title={snap.muted ? 'Unmute audio' : 'Mute audio'} aria-label="Toggle audio">
           {snap.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}

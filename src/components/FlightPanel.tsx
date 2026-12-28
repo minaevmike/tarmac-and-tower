@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   PlaneLanding,
   PlaneTakeoff,
@@ -126,13 +126,64 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
     let arr = 0;
     let grd = 0;
     let dep = 0;
+    let arrAlert = 0;
+    let grdAlert = 0;
+    let depAlert = 0;
     for (const f of snap.flights) {
-      if (isArrival(f)) arr++;
-      else if (isGround(f)) grd++;
-      else dep++;
+      const needsAct =
+        f.waitingAlert ||
+        f.state === 'APPROACHING' ||
+        f.state === 'WAIT_STAND' ||
+        f.state === 'HOLD_SHORT' ||
+        (f.state === 'SERVICING' && f.services.some((t) => t.status === 'ready'));
+      if (isArrival(f)) {
+        arr++;
+        if (needsAct) arrAlert++;
+      } else if (isGround(f)) {
+        grd++;
+        if (needsAct) grdAlert++;
+      } else {
+        dep++;
+        if (needsAct) depAlert++;
+      }
     }
-    return { arr, grd, dep };
+    return { arr, grd, dep, arrAlert, grdAlert, depAlert };
   }, [snap.flights]);
+
+  // Auto-sync queue tab when a flight is selected from the 3D scene or Tab shortcut
+  useEffect(() => {
+    if (!snap.selectedFlightId) return;
+    const f = snap.flights.find((item) => item.id === snap.selectedFlightId);
+    if (!f) return;
+    if (isArrival(f)) setTab('arrivals');
+    else if (isGround(f)) setTab('ground');
+    else setTab('departures');
+  }, [snap.selectedFlightId]);
+
+  // Highest-priority flight needing attention (not already selected)
+  const urgentFlight = useMemo(() => {
+    const f =
+      snap.flights.find((x) => x.id !== snap.selectedFlightId && x.state === 'HOLD_SHORT') ??
+      snap.flights.find((x) => x.id !== snap.selectedFlightId && x.state === 'WAIT_STAND') ??
+      snap.flights.find(
+        (x) =>
+          x.id !== snap.selectedFlightId &&
+          x.state === 'SERVICING' &&
+          x.services.some((s) => s.status === 'ready')
+      ) ??
+      snap.flights.find((x) => x.id !== snap.selectedFlightId && x.state === 'APPROACHING') ??
+      null;
+    if (!f) return null;
+    const actionLabel =
+      f.state === 'HOLD_SHORT'
+        ? 'Clear T/O'
+        : f.state === 'WAIT_STAND'
+          ? 'Assign Gate'
+          : f.state === 'SERVICING'
+            ? 'Dispatch Crew'
+            : 'Clear to Land';
+    return { flight: f, actionLabel };
+  }, [snap.flights, snap.selectedFlightId]);
 
   const filteredFlights = useMemo(() => {
     return snap.flights.filter((f) => {
@@ -481,24 +532,41 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
     <aside className={`flight-panel ${selected || selectedStand ? 'has-selected' : ''}`}>
       {selected ? renderSelectedCard(selected) : selectedStand ? renderSelectedStandCard(selectedStand) : null}
 
+      {urgentFlight && (
+        <button
+          className="urgent-banner"
+          onClick={() => onSelectFlight(urgentFlight.flight.id)}
+          title="Jump to next urgent flight (Tab)"
+        >
+          <span className="urgent-dot" />
+          <span className="urgent-text">
+            <strong>{urgentFlight.flight.flightNumber}</strong> · {urgentFlight.actionLabel}
+          </span>
+          <span className="urgent-cta">Tab →</span>
+        </button>
+      )}
+
       <div className="panel-tabs">
         <button
           className={`panel-tab ${tab === 'arrivals' ? 'active' : ''}`}
           onClick={() => setTab('arrivals')}
         >
           Arrivals <span className="tab-count">{counts.arr}</span>
+          {counts.arrAlert > 0 && <span className="tab-alert-dot" aria-label={`${counts.arrAlert} awaiting action`} />}
         </button>
         <button
           className={`panel-tab ${tab === 'ground' ? 'active' : ''}`}
           onClick={() => setTab('ground')}
         >
           Ground <span className="tab-count">{counts.grd}</span>
+          {counts.grdAlert > 0 && <span className="tab-alert-dot" aria-label={`${counts.grdAlert} awaiting action`} />}
         </button>
         <button
           className={`panel-tab ${tab === 'departures' ? 'active' : ''}`}
           onClick={() => setTab('departures')}
         >
           Departures <span className="tab-count">{counts.dep}</span>
+          {counts.depAlert > 0 && <span className="tab-alert-dot" aria-label={`${counts.depAlert} awaiting action`} />}
         </button>
       </div>
 
@@ -511,11 +579,20 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
             const spec = AIRCRAFT_SPECS[f.aircraftId];
             const phase = getFlightPhaseLabel(f, snap.landingRwyLabel, snap.takeoffRwyLabel);
             const activeSel = f.id === snap.selectedFlightId;
+            const canQuickLand = f.state === 'APPROACHING' && !snap.landingRwyBusy;
+            const canQuickTakeoff = f.state === 'HOLD_SHORT' && !snap.takeoffRwyBusy;
+            const readyCount = f.state === 'SERVICING' ? f.services.filter((t) => t.status === 'ready').length : 0;
+
             return (
-              <button
+              <div
                 key={f.id}
+                role="button"
+                tabIndex={0}
                 className={`flight-strip ${activeSel ? 'selected' : ''} ${f.waitingAlert ? 'alert' : ''}`}
                 onClick={() => onSelectFlight(f.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') onSelectFlight(f.id);
+                }}
               >
                 <span className="strip-bar" style={{ background: airline.tailColor }} />
                 <div className="strip-main">
@@ -538,10 +615,42 @@ export const FlightPanel: React.FC<FlightPanelProps> = ({
                         ? `${snap.currentAirportId} → ${f.destination}`
                         : `${f.origin} → ${snap.currentAirportId}`}
                     </span>
-                    <span className={`phase-text tone-${phase.tone}`}>{phase.label}</span>
+                    {canQuickLand ? (
+                      <button
+                        className="strip-quick-btn sky"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearLanding(f.id);
+                        }}
+                      >
+                        Land
+                      </button>
+                    ) : canQuickTakeoff ? (
+                      <button
+                        className="strip-quick-btn emerald"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearTakeoff(f.id);
+                        }}
+                      >
+                        T/O
+                      </button>
+                    ) : readyCount > 0 ? (
+                      <button
+                        className="strip-quick-btn emerald"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDispatchAll(f.id);
+                        }}
+                      >
+                        Crew ({readyCount})
+                      </button>
+                    ) : (
+                      <span className={`phase-text tone-${phase.tone}`}>{phase.label}</span>
+                    )}
                   </div>
                 </div>
-              </button>
+              </div>
             );
           })
         )}
