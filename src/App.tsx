@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ZoomIn, ZoomOut, Crosshair, RotateCcw, RotateCw } from 'lucide-react';
+import { ZoomIn, ZoomOut, Crosshair, RotateCcw, RotateCw, Eye } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { FlightPanel } from './components/FlightPanel';
 import { ShopModal, type ShopTab } from './components/ShopModal';
@@ -14,10 +14,12 @@ export const App: React.FC = () => {
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const inputRef = useRef<ThreeInputController | null>(null);
+  const rendererRef = useRef<ThreeSceneRenderer | null>(null);
 
   const [snap, setSnap] = useState<UISnapshot | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
   const [shopTab, setShopTab] = useState<ShopTab>('stands');
+  const [interiorView, setInteriorView] = useState(false);
 
   useEffect(() => {
     const glCanvas = glCanvasRef.current;
@@ -32,6 +34,7 @@ export const App: React.FC = () => {
 
     engineRef.current = engine;
     inputRef.current = input;
+    rendererRef.current = renderer;
     engine.emitSnapshot();
 
     const resize = () => {
@@ -53,7 +56,7 @@ export const App: React.FC = () => {
 
     let lastAirportVer = engine.airportVersion;
     const loop = (now: number) => {
-      const realDt = Math.min(0.05, (now - lastTime) / 1000);
+      const realDt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
       lastTime = now;
 
       engine.tick(realDt);
@@ -93,6 +96,14 @@ export const App: React.FC = () => {
         input.orbitBy(-0.45);
       } else if (e.key === 'e' || e.key === 'E') {
         input.orbitBy(0.45);
+      } else if (e.key === 't' || e.key === 'T') {
+        setInteriorView((prev) => {
+          const next = !prev;
+          renderer.setInteriorView(next);
+          if (next) input.focusTerminalInterior();
+          soundEngine.playClick();
+          return next;
+        });
       } else if (e.key === 'Escape') {
         setShopOpen(false);
         engine.selectFlight(null);
@@ -111,6 +122,18 @@ export const App: React.FC = () => {
       renderer.dispose();
     };
   }, []);
+
+  const toggleInteriorView = () => {
+    setInteriorView((prev) => {
+      const next = !prev;
+      rendererRef.current?.setInteriorView(next);
+      if (next) {
+        inputRef.current?.focusTerminalInterior();
+      }
+      soundEngine.playClick();
+      return next;
+    });
+  };
 
   const handleSelectFlight = (id: string | null) => {
     const engine = engineRef.current;
@@ -175,6 +198,14 @@ export const App: React.FC = () => {
           })()}
 
           <div className="cam-controls" role="group" aria-label="3D Camera controls">
+            <button
+              className={`cam-btn ${interiorView ? 'active' : ''}`}
+              onClick={toggleInteriorView}
+              aria-label="Toggle inside terminal view"
+              title="See Inside Terminal (T)"
+            >
+              <Eye size={15} />
+            </button>
             <button
               className="cam-btn"
               onClick={() => inputRef.current?.orbitBy(-0.55)}

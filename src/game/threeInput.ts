@@ -57,6 +57,16 @@ export class ThreeInputController {
     this.goalOrbit = this.computeDefaultOrbit();
   }
 
+  public focusTerminalInterior(): void {
+    this.goalOrbit = {
+      targetX: 21.4,
+      targetZ: 4.1,
+      azimuth: -0.18,
+      polar: 0.72,
+      distance: 30,
+    };
+  }
+
   public focusWorldPoint(wx: number, wy: number): void {
     this.goalOrbit = {
       ...this.orbit,

@@ -380,6 +380,13 @@ button:disabled {
   transform: scale(0.95);
 }
 
+.cam-btn.active {
+  background: rgba(14, 165, 233, 0.28);
+  border-color: #38bdf8;
+  color: #7dd3fc;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
 /* ===== Flight Panel (Desktop Right Dock) ===== */
 .flight-panel {
   width: 340px;
